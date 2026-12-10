@@ -169,23 +169,47 @@ async def _classify_with_gemini(
         ensure_ascii=False,
     )
 
-    try:
-        async with pdf_extractor.semaphore:
-            response = await asyncio.wait_for(
-                asyncio.to_thread(
-                    pdf_extractor._sync_gemini_call,
-                    client,
-                    image,
-                    prompt,
-                ),
-                timeout=60,
-            )
-    except asyncio.TimeoutError as exc:
-        raise EngineeringAnalysisError("Engineering vision analysis timed out.") from exc
-    except Exception as exc:
-        raise EngineeringAnalysisError(
-            f"Engineering vision analysis failed: {exc}"
-        ) from exc
+    # Retry logic with key rotation for 503 errors
+    max_retries = 3
+    retry_count = 0
+    wait_time = 2.0
+    
+    while retry_count <= max_retries:
+        try:
+            async with pdf_extractor.semaphore:
+                response = await asyncio.wait_for(
+                    asyncio.to_thread(
+                        pdf_extractor._sync_gemini_call,
+                        client,
+                        image,
+                        prompt,
+                    ),
+                    timeout=240,  # 4 minutes - Gemini can be slow with complex engineering analysis
+                )
+            break  # Success, exit retry loop
+        except asyncio.TimeoutError as exc:
+            raise EngineeringAnalysisError("Engineering vision analysis timed out after 240 seconds.") from exc
+        except Exception as exc:
+            error_str = str(exc)
+            # Check if it's a 503 or rate limit error
+            if ('503' in error_str or 'high demand' in error_str.lower() or 
+                '429' in error_str or 'rate' in error_str.lower()) and retry_count < max_retries:
+                retry_count += 1
+                print(f"⏳ [Engineering Analysis] {exc.__class__.__name__} error, waiting {wait_time}s before retry {retry_count}/{max_retries}...")
+                await asyncio.sleep(wait_time)
+                # Rotate to next API key
+                if pdf_extractor.key_pool.rotate_key():
+                    print(f"🔄 [Engineering Analysis] Rotated API key")
+                    client = pdf_extractor.key_pool.get_client()
+                    if not client:
+                        raise EngineeringAnalysisError("No working Gemini API keys available after rotation.") from exc
+                wait_time *= 2  # Exponential backoff
+                continue
+            else:
+                # Non-retryable error or max retries exceeded
+                raise EngineeringAnalysisError(
+                    f"Engineering vision analysis failed: {exc}"
+                ) from exc
 
     response_text = getattr(response, "text", None)
     if not isinstance(response_text, str) or not response_text.strip():

@@ -4,7 +4,8 @@ import {
   FileCheck2,
   FileSpreadsheet,
   GitFork,
-  ScanSearch
+  ScanSearch,
+  History
 } from 'lucide-react';
 import { SksWorkspaceSection } from '../../types/sksInspection';
 
@@ -43,6 +44,12 @@ const sections: Array<{
     label: 'SKS LIR Report',
     description: 'Prepare the inspection report',
     icon: FileSpreadsheet
+  },
+  {
+    id: 'history',
+    label: 'History',
+    description: 'View all phases and activity',
+    icon: History
   }
 ];
 
@@ -57,7 +64,7 @@ export const SksWorkspaceNavigation: React.FC<SksWorkspaceNavigationProps> = ({
 }) => (
   <nav
     aria-label="SKS inspection workflow"
-    className="grid grid-cols-1 gap-2 sm:grid-cols-2 xl:grid-cols-5"
+    className="grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-6"
   >
     {sections.map((section, index) => {
       const Icon = section.icon;

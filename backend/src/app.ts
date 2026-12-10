@@ -9,6 +9,7 @@ import measurementRoutes from './routes/measurementRoutes';
 import reportRoutes from './routes/reportRoutes';
 import engineeringAnalysisRoutes from './routes/engineeringAnalysisRoutes';
 import sksWorkspaceRoutes from './routes/sksWorkspaceRoutes';
+import sksHistoryRoutes from './routes/sksHistoryRoutes';
 
 const app = express();
 
@@ -34,6 +35,7 @@ app.use('/api/measurements', measurementRoutes);
 app.use('/api/reports', reportRoutes);
 app.use('/api/engineering-analysis', engineeringAnalysisRoutes);
 app.use('/api/sks/workspaces', sksWorkspaceRoutes);
+app.use('/api/sks/history', sksHistoryRoutes);
 
 // Error handling middleware
 app.use((err: any, req: express.Request, res: express.Response, next: express.NextFunction) => {

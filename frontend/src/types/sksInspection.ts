@@ -6,7 +6,8 @@ export type SksWorkspaceSection =
   | 'characteristic-mapping'
   | 'inspection-plan'
   | 'inspection-entry'
-  | 'lir-report';
+  | 'lir-report'
+  | 'history';
 
 export interface SksSessionStartRequest {
   drawingId: string;

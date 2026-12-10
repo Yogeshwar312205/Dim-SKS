@@ -2,7 +2,7 @@ import axios from 'axios';
 
 const api = axios.create({
   baseURL: '/api',
-  timeout: 180000,
+  timeout: 300000, // 5 minutes - Engineering analysis can take time with Gemini API
   headers: {
     'Content-Type': 'application/json'
   }

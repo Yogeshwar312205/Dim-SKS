@@ -1,0 +1,39 @@
+﻿=== SKS Engineering Analysis Migration Log ===
+Date: 2026-12-10 16:58:51
+Script: APPLY-CORRECTED-MIGRATION.ps1
+
+Pre-Migration:
+  Database Hash: 5ECDF8126A921B39C392F5300B86C5414340027F207E5D98EAD6B05E41E81F88
+  Tables: 8
+  Data Counts: InspectionSession=1, Measurement=27, User=1, Drawing=1
+
+Backup:
+  Path: backend/prisma/dev-feature.db.corrected-20261210-165845.sqlite
+  Size: 118784 bytes
+  Hash: 67C9D7782BB0E43A712DB83F54AFDA0D85D5603324FFD047E055938364A624B2
+
+Migration:
+  SQL File: migration-phase3b2-corrected.sql
+  Exit Code: 0
+  Transaction: BEGIN IMMEDIATE...COMMIT
+
+Post-Migration:
+  Database Hash: 13846ED59FA146CEC6522AA1768F1CFB52F81E573E06979F16430D8CEC44C0E6
+  Tables: 11
+  New Tables: EngineeringAnalysisRun, EngineeringAnalysisCandidate, EngineeringAnalysisReview
+  Integrity: OK
+  Foreign Keys: OK
+  Data Preserved: Yes
+
+Validation:
+  - Database integrity: PASSED
+  - Foreign keys: PASSED
+  - New tables: PASSED
+  - Data preservation: PASSED
+  - Prisma validate: PASSED
+  - Prisma generate: PASSED
+
+Status: SUCCESS
+
+Rollback (if needed):
+  Copy-Item 'backend/prisma/dev-feature.db.corrected-20261210-165845.sqlite' 'backend/prisma/dev-feature.db' -Force

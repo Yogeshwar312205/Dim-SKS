@@ -72,7 +72,7 @@ export async function analyzeSessionEngineeringPage(input: {
     (item) => item.extractionMode === 'VECTOR_AUTOMATIC'
   );
   const ocrResults = items.filter(
-    (item) => item.extractionMode === 'GLM_OCR_AUTOMATIC'
+    (item) => item.extractionMode === 'GLM_OCR_AUTOMATIC' || item.extractionMode === 'GEMINI_VISION_AI'
   );
   const fusedResults = items.filter(
     (item) => item.extractionMode === 'FUSED_VECTOR_OCR'

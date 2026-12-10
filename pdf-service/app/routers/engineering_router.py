@@ -115,8 +115,17 @@ async def analyze_engineering_page(req: EngineeringAnalysisRequest):
             fused_results=req.fusedResults,
         )
     except EngineeringAnalysisInputError as exc:
+        print(f"❌ [Engineering Analysis] Input error: {exc}")
         raise HTTPException(status_code=422, detail=str(exc)) from exc
     except EngineeringAnalysisError as exc:
         message = str(exc)
+        print(f"❌ [Engineering Analysis] Service error: {exc}")
+        import traceback
+        traceback.print_exc()
         status_code = 503 if "configured Gemini Vision API key" in message else 502
         raise HTTPException(status_code=status_code, detail=message) from exc
+    except Exception as exc:
+        print(f"❌ [Engineering Analysis] Unexpected error: {exc}")
+        import traceback
+        traceback.print_exc()
+        raise HTTPException(status_code=500, detail=f"Unexpected error: {str(exc)}") from exc

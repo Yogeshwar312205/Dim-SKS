@@ -12,6 +12,7 @@ import { SksSessionLauncher } from '../components/Sks/SksSessionLauncher';
 import { SksEngineeringAnalysisPanel } from '../components/Sks/SksEngineeringAnalysisPanel';
 import { SksWorkflowPanel } from '../components/Sks/SksWorkflowPanel';
 import { SksWorkspaceNavigation } from '../components/Sks/SksWorkspaceNavigation';
+import SksHistoryPanel from '../components/SksHistoryPanel';
 
 export const SksWorkspace: React.FC = () => {
   const [searchParams, setSearchParams] = useSearchParams();
@@ -165,6 +166,16 @@ export const SksWorkspace: React.FC = () => {
 
         {activeSection === 'engineering-analysis' ? (
           <SksEngineeringAnalysisPanel session={activeSession} />
+        ) : activeSection === 'history' ? (
+          activeSession ? (
+            <SksHistoryPanel sessionId={activeSession.id} />
+          ) : (
+            <div className="rounded-xl border border-slate-200 bg-white p-6 text-center shadow-sm dark:border-slate-800 dark:bg-slate-900">
+              <p className="text-sm text-slate-600 dark:text-slate-400">
+                Please select or create an inspection session to view history.
+              </p>
+            </div>
+          )
         ) : (
           <SksWorkflowPanel
             section={activeSection}

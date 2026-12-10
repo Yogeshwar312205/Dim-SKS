@@ -67,7 +67,7 @@ export async function analyzeEngineeringPage(params: EngineeringAnalysisParams) 
   const response = await axios.post(
     `${config.pdfServiceUrl}/api/engineering/analyze`,
     params,
-    { timeout: 120000 }
+    { timeout: 300000 } // 5 minutes - Gemini API can be slow for complex analysis
   );
   return response.data;
 }

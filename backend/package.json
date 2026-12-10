@@ -6,6 +6,7 @@
   "scripts": {
     "build": "tsc",
     "test:sks-workspace": "npm run build && node --test tests/sksWorkspaceAccess.test.cjs tests/sksEngineeringAnalysisPolicy.test.cjs",
+    "test:sks-integration": "npm run build && node --test tests/sksEngineeringAnalysisIntegration.test.cjs",
     "start": "node dist/server.js",
     "dev": "ts-node-dev --respawn --transpile-only src/server.ts",
     "prisma:generate": "prisma generate",
