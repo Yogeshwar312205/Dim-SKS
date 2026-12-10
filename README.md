@@ -36,7 +36,7 @@ The system now handles complex engineering drawings with significantly improved 
            │
            │  2. Delegate Vector Extraction & PDF Markup
            ▼
-  [ FastAPI PDF Service (Port 8000) ]
+  [ FastAPI PDF Service (Port 8001) ]
            │
            │  3. PyMuPDF Vector Processing & Regex Parsing
            ▼
@@ -97,8 +97,8 @@ python -m venv venv
 # On Windows:
 venv\Scripts\activate
 pip install -r requirements.txt
-uvicorn app.main:app --host 0.0.0.0 --port 8000 --reload
-python -m uvicorn app.main:app --host 0.0.0.0 --port 8000 --reload
+uvicorn app.main:app --host 0.0.0.0 --port 8001 --reload
+python -m uvicorn app.main:app --host 0.0.0.0 --port 8001 --reload
 ```
 
 2. **Initialize Backend API & Database**:
@@ -129,7 +129,7 @@ docker-compose up --build
 ```
 - **Frontend App**: `http://localhost:3000`
 - **Backend API**: `http://localhost:5000`
-- **FastAPI PDF Service**: `http://localhost:8000/docs`
+- **FastAPI PDF Service**: `http://localhost:8001/docs`
 
 ---
 

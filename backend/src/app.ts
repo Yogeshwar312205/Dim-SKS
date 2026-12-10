@@ -7,6 +7,7 @@ import inspectionRoutes from './routes/inspectionRoutes';
 import balloonRoutes from './routes/balloonRoutes';
 import measurementRoutes from './routes/measurementRoutes';
 import reportRoutes from './routes/reportRoutes';
+import engineeringAnalysisRoutes from './routes/engineeringAnalysisRoutes';
 
 const app = express();
 
@@ -30,6 +31,7 @@ app.use('/api/inspections', inspectionRoutes);
 app.use('/api/balloons', balloonRoutes);
 app.use('/api/measurements', measurementRoutes);
 app.use('/api/reports', reportRoutes);
+app.use('/api/engineering-analysis', engineeringAnalysisRoutes);
 
 // Error handling middleware
 app.use((err: any, req: express.Request, res: express.Response, next: express.NextFunction) => {

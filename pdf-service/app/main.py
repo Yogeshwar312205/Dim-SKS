@@ -7,6 +7,7 @@ for _stream in (sys.stdout, sys.stderr):
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from app.routers.pdf_router import router as pdf_router
+from app.routers.engineering_router import router as engineering_router
 
 app = FastAPI(
     title="Dimension Ballooning PDF Microservice",
@@ -23,6 +24,7 @@ app.add_middleware(
 )
 
 app.include_router(pdf_router)
+app.include_router(engineering_router)
 
 @app.get("/health")
 def health_check():

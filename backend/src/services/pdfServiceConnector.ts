@@ -54,6 +54,24 @@ export async function extractAllDimensionsFromPdf(
   }
 }
 
+export interface EngineeringAnalysisParams {
+  filePath: string;
+  pageNumber: number;
+  drawingMetadata: Record<string, unknown>;
+  vectorResults: Array<Record<string, unknown>>;
+  ocrResults: Array<Record<string, unknown>>;
+  fusedResults: Array<Record<string, unknown>>;
+}
+
+export async function analyzeEngineeringPage(params: EngineeringAnalysisParams) {
+  const response = await axios.post(
+    `${config.pdfServiceUrl}/api/engineering/analyze`,
+    params,
+    { timeout: 120000 }
+  );
+  return response.data;
+}
+
 export async function requestMarkedUpPdf(inputPdfPath: string, outputPdfPath: string, balloons: any[]) {
   try {
     const response = await axios.post(`${config.pdfServiceUrl}/api/pdf/generate-markup`, {

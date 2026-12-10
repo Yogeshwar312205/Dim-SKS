@@ -319,7 +319,7 @@ docker-compose build
 docker-compose up -d
 
 # Verify
-curl http://localhost:8000/health
+curl http://localhost:8001/health
 curl http://localhost:5000/health
 ```
 
@@ -333,7 +333,7 @@ venv\Scripts\activate  # Windows
 source venv/bin/activate  # Linux/Mac
 
 # Restart service
-uvicorn app.main:app --host 0.0.0.0 --port 8000 --reload
+uvicorn app.main:app --host 0.0.0.0 --port 8001 --reload
 ```
 
 **Node.js Backend**:
