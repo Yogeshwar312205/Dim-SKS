@@ -1,0 +1,636 @@
+import React, { FormEvent, useEffect, useState } from 'react';
+import {
+  AlertTriangle,
+  Check,
+  LoaderCircle,
+  Play,
+  ShieldCheck,
+  X
+} from 'lucide-react';
+import api from '../../services/api';
+import { useAuthStore } from '../../store/useAuthStore';
+import {
+  EngineeringAnalysisCandidate,
+  EngineeringAnalysisRun,
+  EngineeringAnalysisRunSummary,
+  EngineeringCandidateCorrection,
+  EngineeringReviewDecision,
+  SksWorkspaceSession
+} from '../../types/sksInspection';
+
+const parameterNames = [
+  'overall_length',
+  'linear_length',
+  'width_across_flats',
+  'width_across_corners',
+  'diameter',
+  'bearing_diameter',
+  'flange_diameter',
+  'flange_thickness',
+  'head_height',
+  'thread_diameter',
+  'thread_pitch',
+  'thread_length',
+  'thread_runout',
+  'dog_point_diameter',
+  'dog_point_length',
+  'radius',
+  'angle',
+  'unknown'
+];
+
+type ReviewSubmission = {
+  decision: EngineeringReviewDecision;
+  correction?: EngineeringCandidateCorrection;
+  comment: string | null;
+};
+
+function getErrorMessage(error: unknown): string {
+  if (typeof error === 'object' && error !== null && 'response' in error) {
+    const response = (error as {
+      response?: { data?: { error?: string } };
+    }).response;
+    if (response?.data?.error) return response.data.error;
+  }
+  if (error instanceof Error) return error.message;
+  return 'The engineering-analysis request failed.';
+}
+
+function formatParameter(value: string): string {
+  return value.replace(/_/g, ' ');
+}
+
+interface CandidateCardProps {
+  candidate: EngineeringAnalysisCandidate;
+  canReview: boolean;
+  busy: boolean;
+  onReview: (candidateId: string, submission: ReviewSubmission) => Promise<boolean>;
+}
+
+const CandidateCard: React.FC<CandidateCardProps> = ({
+  candidate,
+  canReview,
+  busy,
+  onReview
+}) => {
+  const [editing, setEditing] = useState(false);
+  const [comment, setComment] = useState('');
+  const savedCorrection = candidate.reviews.find(
+    (review) => review.decision === 'CORRECT' && review.correction
+  )?.correction;
+  const [parameterName, setParameterName] = useState(
+    savedCorrection?.normalizedParameterName || candidate.normalizedParameterName
+  );
+  const [value, setValue] = useState(
+    savedCorrection
+      ? savedCorrection.value === null ? '' : String(savedCorrection.value)
+      : candidate.value === null ? '' : String(candidate.value)
+  );
+  const [unit, setUnit] = useState(savedCorrection?.unit || candidate.unit || '');
+  const [pageNumber, setPageNumber] = useState(
+    String(savedCorrection?.pageNumber || candidate.pageNumber)
+  );
+  const [viewReference, setViewReference] = useState(
+    savedCorrection?.viewReference || candidate.viewReference || 'unknown'
+  );
+  const latestReview = candidate.reviews[0];
+  const latestCorrection = candidate.reviews.find(
+    (review) => review.decision === 'CORRECT' && review.correction
+  )?.correction;
+
+  const handleDecision = (decision: 'ACCEPT' | 'REJECT') => {
+    void onReview(candidate.id, {
+      decision,
+      comment: comment.trim() || null
+    });
+  };
+
+  const handleCorrection = async (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    const parsedValue = value.trim() === '' ? null : Number(value);
+    const parsedPage = Number(pageNumber);
+    if (
+      (parsedValue !== null && !Number.isFinite(parsedValue)) ||
+      !Number.isInteger(parsedPage) ||
+      parsedPage < 1 ||
+      !viewReference.trim()
+    ) {
+      return;
+    }
+
+    const saved = await onReview(candidate.id, {
+      decision: 'CORRECT',
+      correction: {
+        normalizedParameterName: parameterName,
+        value: parsedValue,
+        unit: unit.trim() || null,
+        pageNumber: parsedPage,
+        viewReference: viewReference.trim()
+      },
+      comment: comment.trim() || null
+    });
+    if (saved) setEditing(false);
+  };
+
+  return (
+    <article className="rounded-xl border border-slate-200 bg-white p-4 shadow-sm dark:border-slate-800 dark:bg-slate-900">
+      <div className="flex flex-wrap items-start justify-between gap-3">
+        <div className="min-w-0">
+          <p className="text-[10px] font-bold uppercase tracking-widest text-slate-500">
+            Original drawing text · candidate {candidate.candidateIndex + 1}
+          </p>
+          <h4 className="mt-1 break-words text-lg font-bold text-slate-950 dark:text-white">
+            {candidate.originalDimensionText}
+          </h4>
+        </div>
+        <span className="rounded-full border border-amber-200 bg-amber-50 px-2.5 py-1 text-[10px] font-bold uppercase tracking-wider text-amber-800 dark:border-amber-900 dark:bg-amber-950/40 dark:text-amber-200">
+          {latestReview?.decision || 'UNVERIFIED'}
+        </span>
+      </div>
+
+      <div className="mt-4 grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+        <div className="rounded-lg bg-slate-50 p-3 dark:bg-slate-950/60">
+          <p className="text-[9px] font-bold uppercase tracking-wider text-slate-500">
+            AI parameter
+          </p>
+          <p className="mt-1 text-xs font-semibold text-slate-800 dark:text-slate-200">
+            {formatParameter(candidate.normalizedParameterName)}
+          </p>
+        </div>
+        <div className="rounded-lg bg-slate-50 p-3 dark:bg-slate-950/60">
+          <p className="text-[9px] font-bold uppercase tracking-wider text-slate-500">
+            Extracted value
+          </p>
+          <p className="mt-1 text-xs font-semibold text-slate-800 dark:text-slate-200">
+            {candidate.value ?? 'Not extracted'} {candidate.unit || ''}
+          </p>
+        </div>
+        <div className="rounded-lg bg-slate-50 p-3 dark:bg-slate-950/60">
+          <p className="text-[9px] font-bold uppercase tracking-wider text-slate-500">
+            Drawing location
+          </p>
+          <p className="mt-1 text-xs font-semibold text-slate-800 dark:text-slate-200">
+            Page {candidate.pageNumber} · {candidate.viewReference || 'Unknown view'}
+          </p>
+        </div>
+        <div className="rounded-lg bg-slate-50 p-3 dark:bg-slate-950/60">
+          <p className="text-[9px] font-bold uppercase tracking-wider text-slate-500">
+            AI confidence
+          </p>
+          <p className="mt-1 text-xs font-semibold text-slate-800 dark:text-slate-200">
+            {(candidate.confidence * 100).toFixed(1)}%
+          </p>
+        </div>
+      </div>
+
+      <div className="mt-3 grid gap-3 lg:grid-cols-2">
+        <div className="rounded-lg border border-slate-200 p-3 dark:border-slate-800">
+          <p className="text-[9px] font-bold uppercase tracking-wider text-slate-500">
+            AI explanation · {candidate.source}
+          </p>
+          <p className="mt-1 text-xs leading-5 text-slate-700 dark:text-slate-300">
+            {candidate.explanation}
+          </p>
+          <details className="mt-2">
+            <summary className="cursor-pointer text-[10px] font-semibold text-cyan-700 dark:text-cyan-400">
+              Show source location evidence
+            </summary>
+            <pre className="mt-2 max-h-36 overflow-auto rounded bg-slate-50 p-2 text-[10px] text-slate-600 dark:bg-slate-950 dark:text-slate-400">
+              {JSON.stringify(candidate.location, null, 2)}
+            </pre>
+          </details>
+        </div>
+
+        <div className="rounded-lg border border-slate-200 p-3 dark:border-slate-800">
+          <p className="text-[9px] font-bold uppercase tracking-wider text-slate-500">
+            Human review
+          </p>
+          {latestCorrection ? (
+            <p className="mt-1 text-xs leading-5 text-slate-700 dark:text-slate-300">
+              Corrected interpretation: {formatParameter(latestCorrection.normalizedParameterName)}
+              {' · '}
+              {latestCorrection.value ?? 'Not extracted'} {latestCorrection.unit || ''}
+              {' · Page '}
+              {latestCorrection.pageNumber} · {latestCorrection.viewReference}
+            </p>
+          ) : (
+            <p className="mt-1 text-xs text-slate-500">
+              No human correction is recorded. AI output remains unchanged.
+            </p>
+          )}
+          {latestReview?.comment && (
+            <p className="mt-2 text-xs text-slate-600 dark:text-slate-400">
+              {latestReview.comment}
+            </p>
+          )}
+          {candidate.reviews.length > 0 && (
+            <details className="mt-2">
+              <summary className="cursor-pointer text-[10px] font-semibold text-cyan-700 dark:text-cyan-400">
+                Review history ({candidate.reviews.length})
+              </summary>
+              <ul className="mt-2 space-y-2">
+                {candidate.reviews.map((review) => (
+                  <li
+                    key={review.id}
+                    className="border-l-2 border-cyan-500 pl-2 text-[10px] text-slate-600 dark:text-slate-400"
+                  >
+                    {review.decision} · {review.reviewer.name} ·{' '}
+                    {new Date(review.createdAt).toLocaleString()}
+                    {review.comment ? <span className="block">{review.comment}</span> : null}
+                  </li>
+                ))}
+              </ul>
+            </details>
+          )}
+        </div>
+      </div>
+
+      {canReview && (
+        <div className="mt-4 border-t border-slate-100 pt-4 dark:border-slate-800">
+          <label className="block">
+            <span className="mb-1 block text-[10px] font-semibold text-slate-600 dark:text-slate-400">
+              Review note (optional)
+            </span>
+            <input
+              value={comment}
+              maxLength={2000}
+              onChange={(event) => setComment(event.target.value)}
+              className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs text-slate-900 outline-none focus:border-cyan-600 dark:border-slate-700 dark:bg-slate-950 dark:text-white"
+            />
+          </label>
+
+          {editing ? (
+            <form onSubmit={handleCorrection} className="mt-3 grid gap-3 sm:grid-cols-2 lg:grid-cols-5">
+              <label className="text-[10px] font-semibold text-slate-600 dark:text-slate-400">
+                Parameter
+                <select
+                  value={parameterName}
+                  onChange={(event) => setParameterName(event.target.value)}
+                  className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-2 py-2 text-xs dark:border-slate-700 dark:bg-slate-950 dark:text-white"
+                >
+                  {parameterNames.map((name) => (
+                    <option key={name} value={name}>{formatParameter(name)}</option>
+                  ))}
+                </select>
+              </label>
+              <label className="text-[10px] font-semibold text-slate-600 dark:text-slate-400">
+                Value
+                <input
+                  type="number"
+                  step="any"
+                  value={value}
+                  onChange={(event) => setValue(event.target.value)}
+                  className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-2 py-2 text-xs dark:border-slate-700 dark:bg-slate-950 dark:text-white"
+                />
+              </label>
+              <label className="text-[10px] font-semibold text-slate-600 dark:text-slate-400">
+                Unit
+                <input
+                  value={unit}
+                  onChange={(event) => setUnit(event.target.value)}
+                  className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-2 py-2 text-xs dark:border-slate-700 dark:bg-slate-950 dark:text-white"
+                />
+              </label>
+              <label className="text-[10px] font-semibold text-slate-600 dark:text-slate-400">
+                Page
+                <input
+                  type="number"
+                  min={1}
+                  value={pageNumber}
+                  onChange={(event) => setPageNumber(event.target.value)}
+                  className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-2 py-2 text-xs dark:border-slate-700 dark:bg-slate-950 dark:text-white"
+                />
+              </label>
+              <label className="text-[10px] font-semibold text-slate-600 dark:text-slate-400">
+                View
+                <input
+                  value={viewReference}
+                  onChange={(event) => setViewReference(event.target.value)}
+                  className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-2 py-2 text-xs dark:border-slate-700 dark:bg-slate-950 dark:text-white"
+                />
+              </label>
+              <div className="flex gap-2 sm:col-span-2 lg:col-span-5">
+                <button
+                  type="submit"
+                  disabled={busy}
+                  className="inline-flex items-center gap-1.5 rounded-lg bg-cyan-700 px-3 py-2 text-xs font-bold text-white disabled:opacity-50"
+                >
+                  <Check className="h-3.5 w-3.5" /> Save correction
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setEditing(false)}
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 px-3 py-2 text-xs font-semibold text-slate-700 dark:border-slate-700 dark:text-slate-300"
+                >
+                  <X className="h-3.5 w-3.5" /> Cancel
+                </button>
+              </div>
+            </form>
+          ) : (
+            <div className="mt-3 flex flex-wrap gap-2">
+              <button
+                type="button"
+                disabled={busy}
+                onClick={() => handleDecision('ACCEPT')}
+                className="rounded-lg border border-emerald-300 px-3 py-2 text-xs font-bold text-emerald-800 disabled:opacity-50 dark:border-emerald-900 dark:text-emerald-300"
+              >
+                Accept interpretation
+              </button>
+              <button
+                type="button"
+                disabled={busy}
+                onClick={() => setEditing(true)}
+                className="rounded-lg border border-cyan-300 px-3 py-2 text-xs font-bold text-cyan-800 disabled:opacity-50 dark:border-cyan-900 dark:text-cyan-300"
+              >
+                Correct interpretation
+              </button>
+              <button
+                type="button"
+                disabled={busy}
+                onClick={() => handleDecision('REJECT')}
+                className="rounded-lg border border-rose-300 px-3 py-2 text-xs font-bold text-rose-800 disabled:opacity-50 dark:border-rose-900 dark:text-rose-300"
+              >
+                Reject interpretation
+              </button>
+              {busy && <LoaderCircle className="h-4 w-4 animate-spin text-cyan-700" />}
+            </div>
+          )}
+        </div>
+      )}
+    </article>
+  );
+};
+
+interface SksEngineeringAnalysisPanelProps {
+  session: SksWorkspaceSession | null;
+}
+
+export const SksEngineeringAnalysisPanel: React.FC<SksEngineeringAnalysisPanelProps> = ({
+  session
+}) => {
+  const role = useAuthStore((state) => state.user?.role);
+  const canRunAnalysis = ['INSPECTOR', 'ENGINEER', 'ADMIN'].includes(role || '');
+  const canReview = ['ENGINEER', 'ADMIN'].includes(role || '');
+  const [pageNumber, setPageNumber] = useState(1);
+  const [extractionMode, setExtractionMode] = useState('auto');
+  const [runs, setRuns] = useState<EngineeringAnalysisRunSummary[]>([]);
+  const [selectedRunId, setSelectedRunId] = useState('');
+  const [run, setRun] = useState<EngineeringAnalysisRun | null>(null);
+  const [loadingRuns, setLoadingRuns] = useState(false);
+  const [loadingRun, setLoadingRun] = useState(false);
+  const [startingRun, setStartingRun] = useState(false);
+  const [reviewingCandidateId, setReviewingCandidateId] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
+
+  const loadRun = async (runId: string) => {
+    const response = await api.get(`/sks/workspaces/analysis-runs/${encodeURIComponent(runId)}`);
+    setRun(response.data.run);
+  };
+
+  useEffect(() => {
+    let active = true;
+    setRuns([]);
+    setRun(null);
+    setSelectedRunId('');
+    setError(null);
+    if (!session) return () => { active = false; };
+
+    setLoadingRuns(true);
+    api.get(
+      `/sks/workspaces/session/${encodeURIComponent(session.id)}/analysis-runs`
+    ).then((response) => {
+      if (!active) return;
+      const nextRuns = response.data.runs as EngineeringAnalysisRunSummary[];
+      setRuns(nextRuns);
+      setSelectedRunId(nextRuns[0]?.id || '');
+    }).catch((requestError: unknown) => {
+      if (active) setError(getErrorMessage(requestError));
+    }).finally(() => {
+      if (active) setLoadingRuns(false);
+    });
+    return () => { active = false; };
+  }, [session?.id]);
+
+  useEffect(() => {
+    let active = true;
+    setRun(null);
+    if (!selectedRunId) return () => { active = false; };
+    setLoadingRun(true);
+    api.get(`/sks/workspaces/analysis-runs/${encodeURIComponent(selectedRunId)}`)
+      .then((response) => {
+        if (active) setRun(response.data.run);
+      })
+      .catch((requestError: unknown) => {
+        if (active) setError(getErrorMessage(requestError));
+      })
+      .finally(() => {
+        if (active) setLoadingRun(false);
+      });
+    return () => { active = false; };
+  }, [selectedRunId]);
+
+  const startAnalysis = async (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    if (!session) return;
+    setStartingRun(true);
+    setError(null);
+    try {
+      const response = await api.post(
+        `/sks/workspaces/session/${encodeURIComponent(session.id)}/analysis-runs`,
+        { pageNumber, extractionMode }
+      );
+      const createdRun = response.data.run as EngineeringAnalysisRun;
+      setRuns((current) => [
+        {
+          id: createdRun.id,
+          pageNumber: createdRun.pageNumber,
+          extractionMode: createdRun.extractionMode,
+          createdAt: createdRun.createdAt,
+          candidateCount: createdRun.candidates.length,
+          initiatedBy: createdRun.initiatedBy
+        },
+        ...current.filter((item) => item.id !== createdRun.id)
+      ].slice(0, 25));
+      setSelectedRunId(createdRun.id);
+    } catch (requestError) {
+      setError(getErrorMessage(requestError));
+    } finally {
+      setStartingRun(false);
+    }
+  };
+
+  const reviewCandidate = async (
+    candidateId: string,
+    submission: ReviewSubmission
+  ): Promise<boolean> => {
+    if (!run) return false;
+    setReviewingCandidateId(candidateId);
+    setError(null);
+    try {
+      await api.post(
+        `/sks/workspaces/analysis-candidates/${encodeURIComponent(candidateId)}/reviews`,
+        submission
+      );
+      await loadRun(run.id);
+      return true;
+    } catch (requestError) {
+      setError(getErrorMessage(requestError));
+      return false;
+    } finally {
+      setReviewingCandidateId(null);
+    }
+  };
+
+  if (!session) {
+    return (
+      <section className="rounded-2xl border border-slate-200 bg-white p-8 text-center dark:border-slate-800 dark:bg-slate-900">
+        <p className="text-sm font-semibold text-slate-700 dark:text-slate-300">
+          Start or select an SKS session to analyze its drawing.
+        </p>
+      </section>
+    );
+  }
+
+  return (
+    <section className="rounded-2xl border border-slate-200 bg-white shadow-sm dark:border-slate-800 dark:bg-slate-900">
+      <header className="border-b border-slate-100 p-5 dark:border-slate-800 sm:p-7">
+        <div className="flex flex-wrap items-start justify-between gap-4">
+          <div>
+            <p className="text-[10px] font-bold uppercase tracking-[0.2em] text-cyan-700 dark:text-cyan-400">
+              Engineering intelligence · persisted per SKS session
+            </p>
+            <h2 className="mt-1 text-xl font-bold text-slate-950 dark:text-white">
+              Drawing analysis and human review
+            </h2>
+            <p className="mt-2 max-w-3xl text-sm leading-6 text-slate-600 dark:text-slate-400">
+              Analysis runs, original extraction evidence, and AI output are retained separately
+              from append-only review decisions. AI interpretations do not approve specifications,
+              tolerances, inspection methods, or inspection results.
+            </p>
+          </div>
+          <span className="inline-flex items-center gap-1.5 rounded-full border border-amber-200 bg-amber-50 px-3 py-1.5 text-[10px] font-bold uppercase tracking-wider text-amber-800 dark:border-amber-900 dark:bg-amber-950/30 dark:text-amber-300">
+            <AlertTriangle className="h-3.5 w-3.5" /> AI results require review
+          </span>
+        </div>
+      </header>
+
+      {error && (
+        <div role="alert" className="mx-5 mt-5 rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-xs text-rose-800 dark:border-rose-900 dark:bg-rose-950/40 dark:text-rose-200 sm:mx-7">
+          {error}
+        </div>
+      )}
+
+      <div className="grid gap-5 p-5 lg:grid-cols-[minmax(280px,0.65fr)_minmax(0,1.35fr)] sm:p-7">
+        <aside className="space-y-4">
+          <form onSubmit={startAnalysis} className="rounded-xl border border-slate-200 p-4 dark:border-slate-800">
+            <h3 className="text-xs font-bold uppercase tracking-widest text-slate-700 dark:text-slate-300">
+              Start analysis
+            </h3>
+            <label className="mt-4 block text-[10px] font-semibold text-slate-600 dark:text-slate-400">
+              Drawing page
+              <input
+                type="number"
+                min={1}
+                max={session.drawing?.pageCount || undefined}
+                value={pageNumber}
+                onChange={(event) => setPageNumber(Number(event.target.value))}
+                className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs text-slate-900 dark:border-slate-700 dark:bg-slate-950 dark:text-white"
+              />
+            </label>
+            <label className="mt-3 block text-[10px] font-semibold text-slate-600 dark:text-slate-400">
+              Existing extraction mode
+              <select
+                value={extractionMode}
+                onChange={(event) => setExtractionMode(event.target.value)}
+                className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs text-slate-900 dark:border-slate-700 dark:bg-slate-950 dark:text-white"
+              >
+                <option value="auto">Automatic</option>
+                <option value="vector">Vector</option>
+                <option value="non-vector">Scanned / non-vector</option>
+                <option value="ai">AI-assisted extraction</option>
+              </select>
+            </label>
+            <button
+              type="submit"
+              disabled={!canRunAnalysis || startingRun}
+              className="mt-4 inline-flex w-full items-center justify-center gap-2 rounded-lg bg-cyan-700 px-3 py-2.5 text-xs font-bold text-white hover:bg-cyan-600 disabled:cursor-not-allowed disabled:opacity-50"
+            >
+              {startingRun ? <LoaderCircle className="h-4 w-4 animate-spin" /> : <Play className="h-4 w-4" />}
+              {startingRun ? 'Analyzing drawing…' : 'Analyze and save run'}
+            </button>
+            {!canRunAnalysis && (
+              <p className="mt-2 text-[10px] text-slate-500">
+                Your role is read-only for analysis.
+              </p>
+            )}
+          </form>
+
+          <div className="rounded-xl border border-slate-200 p-4 dark:border-slate-800">
+            <div className="flex items-center justify-between gap-2">
+              <h3 className="text-xs font-bold uppercase tracking-widest text-slate-700 dark:text-slate-300">
+                Saved runs
+              </h3>
+              {loadingRuns && <LoaderCircle className="h-4 w-4 animate-spin text-cyan-700" />}
+            </div>
+            {runs.length > 0 ? (
+              <select
+                value={selectedRunId}
+                onChange={(event) => setSelectedRunId(event.target.value)}
+                className="mt-3 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs text-slate-900 dark:border-slate-700 dark:bg-slate-950 dark:text-white"
+              >
+                {runs.map((item) => (
+                  <option key={item.id} value={item.id}>
+                    {new Date(item.createdAt).toLocaleString()} · page {item.pageNumber} · {item.candidateCount} candidates
+                  </option>
+                ))}
+              </select>
+            ) : (
+              <p className="mt-3 text-xs leading-5 text-slate-500">
+                No saved analysis runs for this session yet.
+              </p>
+            )}
+            {run && (
+              <p className="mt-2 text-[10px] text-slate-500">
+                Initiated by {run.initiatedBy.name} · mode {run.extractionMode}
+              </p>
+            )}
+          </div>
+
+          <div className="flex items-start gap-2 rounded-xl border border-emerald-200 bg-emerald-50 p-3 text-[10px] leading-5 text-emerald-900 dark:border-emerald-900 dark:bg-emerald-950/30 dark:text-emerald-200">
+            <ShieldCheck className="mt-0.5 h-4 w-4 shrink-0" />
+            <span>Only ENGINEER and ADMIN roles can record ACCEPT, CORRECT, or REJECT reviews.</span>
+          </div>
+        </aside>
+
+        <div className="min-w-0 space-y-3">
+          <div className="flex items-center justify-between gap-3">
+            <h3 className="text-xs font-bold uppercase tracking-widest text-slate-700 dark:text-slate-300">
+              Detected characteristics
+            </h3>
+            {loadingRun && <LoaderCircle className="h-4 w-4 animate-spin text-cyan-700" />}
+          </div>
+          {run?.candidates.length ? (
+            run.candidates.map((candidate) => (
+              <CandidateCard
+                key={candidate.id}
+                candidate={candidate}
+                canReview={canReview}
+                busy={reviewingCandidateId === candidate.id}
+                onReview={reviewCandidate}
+              />
+            ))
+          ) : (
+            <div className="rounded-xl border border-dashed border-slate-300 p-8 text-center dark:border-slate-700">
+              <p className="text-sm font-semibold text-slate-700 dark:text-slate-300">
+                {loadingRun ? 'Loading saved analysis…' : 'No candidates in this run'}
+              </p>
+              <p className="mt-1 text-xs text-slate-500">
+                Start an analysis or select a previous run to inspect its evidence.
+              </p>
+            </div>
+          )}
+        </div>
+      </div>
+    </section>
+  );
+};

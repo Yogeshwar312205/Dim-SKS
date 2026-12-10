@@ -32,12 +32,12 @@ const panels: Record<
     eyebrow: 'Drawing intelligence',
     description:
       'Review detected dimension candidates with their original text, drawing location, evidence, and AI confidence.',
-    nextPhase: 'Phase 3B',
+    nextPhase: 'Phase 3B.2',
     icon: ScanSearch,
     points: [
-      'Uses the existing engineering-analysis API when this phase is implemented.',
-      'AI output will remain a suggestion until a person reviews it.',
-      'This workspace shell does not run analysis or create candidate records.'
+      'A dedicated panel runs and persists SKS-scoped analysis.',
+      'AI output remains a suggestion until an authorized person reviews it.',
+      'Specifications, tolerances, inspection methods, and results are not auto-approved.'
     ]
   },
   'characteristic-mapping': {
@@ -146,11 +146,11 @@ export const SksWorkflowPanel: React.FC<SksWorkflowPanelProps> = ({
         <aside className="rounded-xl border border-slate-200 bg-slate-50 p-4 dark:border-slate-800 dark:bg-slate-950/60">
           <div className="flex items-center gap-2 text-xs font-bold text-slate-800 dark:text-slate-200">
             <ShieldCheck className="h-4 w-4 text-emerald-600 dark:text-emerald-400" />
-            Phase 3A workspace shell
+            SKS workflow foundation
           </div>
           <p className="mt-2 text-xs leading-5 text-slate-600 dark:text-slate-400">
-            This step is a navigation and workflow placeholder. It does not analyze,
-            approve, map, record observations, or generate an SKS report yet.
+            This workflow step is not enabled yet. It does not approve, map, record
+            observations, or generate an SKS report.
           </p>
           <div className="mt-4 rounded-lg border border-slate-200 bg-white px-3 py-2 dark:border-slate-800 dark:bg-slate-900">
             <p className="text-[10px] font-bold uppercase tracking-wider text-slate-500">

@@ -22,6 +22,9 @@ model User {
   measurementsEdited Measurement[]
   collaborations     InspectionCollaborator[]
   reportsGenerated   Report[]
+  registeredSksWorkspaces SksWorkspace[] @relation("SksWorkspaceRegisteredBy")
+  initiatedEngineeringAnalysisRuns EngineeringAnalysisRun[] @relation("EngineeringAnalysisRunInitiator")
+  engineeringAnalysisReviews EngineeringAnalysisReview[] @relation("EngineeringAnalysisReviewReviewer")
 }
 
 model Drawing {
@@ -56,6 +59,7 @@ model InspectionSession {
   balloons      Balloon[]
   collaborators InspectionCollaborator[]
   reports       Report[]
+  sksWorkspace  SksWorkspace?
 }
 
 model Balloon {
@@ -125,4 +129,74 @@ model Report {
   generatedById       String
   generatedBy         User              @relation(fields: [generatedById], references: [id])
   createdAt           DateTime          @default(now())
+}
+
+model SksWorkspace {
+  id                  String            @id @default(uuid())
+  inspectionSessionId String            @unique
+  inspectionSession   InspectionSession @relation(fields: [inspectionSessionId], references: [id], onDelete: Cascade)
+  registeredById      String?
+  registeredBy        User?             @relation("SksWorkspaceRegisteredBy", fields: [registeredById], references: [id], onDelete: SetNull)
+  registrationSource  String            @default("SKS_CREATE")
+  createdAt           DateTime          @default(now())
+
+  @@index([registeredById])
+  engineeringAnalysisRuns EngineeringAnalysisRun[]
+}
+
+model EngineeringAnalysisRun {
+  id              String   @id @default(uuid())
+  sksWorkspaceId  String
+  workspace       SksWorkspace @relation(fields: [sksWorkspaceId], references: [id], onDelete: Restrict)
+  initiatedById   String
+  initiatedBy     User     @relation("EngineeringAnalysisRunInitiator", fields: [initiatedById], references: [id], onDelete: Restrict)
+  pageNumber      Int
+  extractionMode  String
+  extractionInput String
+  aiOutput        String
+  createdAt       DateTime @default(now())
+
+  candidates EngineeringAnalysisCandidate[]
+
+  @@index([sksWorkspaceId, createdAt])
+  @@index([initiatedById])
+}
+
+model EngineeringAnalysisCandidate {
+  id                       String   @id @default(uuid())
+  analysisRunId            String
+  analysisRun              EngineeringAnalysisRun @relation(fields: [analysisRunId], references: [id], onDelete: Restrict)
+  candidateIndex           Int
+  originalDimensionText    String
+  normalizedParameterName  String
+  value                    Float?
+  unit                     String?
+  pageNumber               Int
+  viewReference            String?
+  viewReferenceSource      String?
+  location                 String
+  source                   String
+  confidence               Float
+  explanation              String
+  createdAt                DateTime @default(now())
+
+  reviews EngineeringAnalysisReview[]
+
+  @@unique([analysisRunId, candidateIndex])
+}
+
+model EngineeringAnalysisReview {
+  id          String   @id @default(uuid())
+  candidateId String
+  candidate   EngineeringAnalysisCandidate @relation(fields: [candidateId], references: [id], onDelete: Restrict)
+  reviewerId  String
+  reviewer    User     @relation("EngineeringAnalysisReviewReviewer", fields: [reviewerId], references: [id], onDelete: Restrict)
+  sequence    Int
+  decision    String
+  correction  String?
+  comment     String?
+  createdAt   DateTime @default(now())
+
+  @@unique([candidateId, sequence])
+  @@index([reviewerId, createdAt])
 }

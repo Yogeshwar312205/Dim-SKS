@@ -9,6 +9,7 @@ import {
 } from '../types/sksInspection';
 import { useSksInspectionStore } from '../store/useSksInspectionStore';
 import { SksSessionLauncher } from '../components/Sks/SksSessionLauncher';
+import { SksEngineeringAnalysisPanel } from '../components/Sks/SksEngineeringAnalysisPanel';
 import { SksWorkflowPanel } from '../components/Sks/SksWorkflowPanel';
 import { SksWorkspaceNavigation } from '../components/Sks/SksWorkspaceNavigation';
 
@@ -34,22 +35,24 @@ export const SksWorkspace: React.FC = () => {
       setLoadingWorkspace(true);
       setPageError(null);
       try {
-        const [drawingsResponse, sessionResponse] = await Promise.all([
-          api.get('/drawings'),
-          routeSessionId || activeSessionId
-            ? api.get(`/inspections/${routeSessionId || activeSessionId}`)
-            : Promise.resolve(null)
-        ]);
+        const drawingsResponse = await api.get('/drawings');
         if (!isMounted) return;
-
         setDrawings(drawingsResponse.data.drawings || []);
-        if (sessionResponse) {
-          setActiveSession(sessionResponse.data.session);
-          setActiveSessionId(sessionResponse.data.session.id);
-        } else {
+
+        const sessionId = routeSessionId || activeSessionId;
+        if (!sessionId) {
           setActiveSession(null);
           setActiveSessionId(null);
+          return;
         }
+
+        const workspaceResponse = await api.get(
+          `/sks/workspaces/session/${encodeURIComponent(sessionId)}`
+        );
+        if (!isMounted) return;
+        const workspace = workspaceResponse.data.workspace;
+        setActiveSession(workspace.session);
+        setActiveSessionId(workspace.inspectionSessionId);
       } catch (error: any) {
         if (!isMounted) return;
         setPageError(
@@ -73,11 +76,12 @@ export const SksWorkspace: React.FC = () => {
   const handleStartSession = async (data: SksSessionStartRequest) => {
     setStartingSession(true);
     try {
-      const response = await api.post('/inspections', data);
-      const session = response.data.session as SksWorkspaceSession;
+      const response = await api.post('/sks/workspaces', data);
+      const workspace = response.data.workspace;
+      const session = workspace.session as SksWorkspaceSession;
       setActiveSession(session);
-      setActiveSessionId(session.id);
-      setSearchParams({ sessionId: session.id });
+      setActiveSessionId(workspace.inspectionSessionId);
+      setSearchParams({ sessionId: workspace.inspectionSessionId });
       setPageError(null);
       setActiveSection('engineering-analysis');
     } catch (error) {
@@ -108,7 +112,7 @@ export const SksWorkspace: React.FC = () => {
                     SKS Inspection Workspace
                   </h1>
                   <span className="rounded-full border border-cyan-200 bg-cyan-50 px-2.5 py-1 text-[9px] font-bold uppercase tracking-[0.16em] text-cyan-800 dark:border-cyan-900 dark:bg-cyan-950/50 dark:text-cyan-300">
-                    Phase 3A
+                    Phase 3B.2
                   </span>
                 </div>
                 <p className="mt-1.5 max-w-2xl text-sm leading-6 text-slate-600 dark:text-slate-400">
@@ -129,9 +133,9 @@ export const SksWorkspace: React.FC = () => {
           <div className="flex items-start gap-2.5 border-t border-amber-200 bg-amber-50 px-5 py-3 text-xs leading-5 text-amber-950 dark:border-amber-900/60 dark:bg-amber-950/25 dark:text-amber-200 sm:px-7">
             <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />
             <p>
-              Phase 3A provides the SKS workspace and session entry point only. Engineering
-              analysis, mappings, approvals, observation entry, and SKS reporting are not
-              enabled in this phase.
+              Engineering-analysis results are suggestions until reviewed by an authorized
+              person. No AI result approves a specification, tolerance, measurement method,
+              inspection result, or characteristic mapping.
             </p>
           </div>
         </header>
@@ -159,10 +163,14 @@ export const SksWorkspace: React.FC = () => {
           onChange={setActiveSection}
         />
 
-        <SksWorkflowPanel
-          section={activeSection}
-          activeSession={activeSession}
-        />
+        {activeSection === 'engineering-analysis' ? (
+          <SksEngineeringAnalysisPanel session={activeSession} />
+        ) : (
+          <SksWorkflowPanel
+            section={activeSection}
+            activeSession={activeSession}
+          />
+        )}
       </div>
     </div>
   );
