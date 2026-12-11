@@ -5,26 +5,29 @@ import path from 'path';
 import fs from 'fs';
 import { generateExcelReport } from '../services/excelReportService';
 import { requestMarkedUpPdf } from '../services/pdfServiceConnector';
+import { canAccessSksSession } from '../services/sksWorkspaceAccess';
 import { config } from '../config';
 
 const prisma = new PrismaClient();
 
-async function resolveUserId(reqUser?: AuthUser): Promise<string | null> {
+async function getActor(reqUser?: AuthUser) {
   if (!reqUser?.id) return null;
-  const userExists = await prisma.user.findUnique({ where: { id: reqUser.id } });
-  if (userExists) return userExists.id;
-
-  if (reqUser.email) {
-    const matchingEmailUser = await prisma.user.findUnique({ where: { email: reqUser.email } });
-    if (matchingEmailUser) return matchingEmailUser.id;
-  }
-
-  const fallbackUser = await prisma.user.findFirst();
-  return fallbackUser ? fallbackUser.id : null;
+  return prisma.user.findUnique({
+    where: { id: reqUser.id },
+    select: { id: true, role: true }
+  });
 }
 
 export async function generateExcel(req: AuthRequest, res: Response) {
   try {
+    const actor = await getActor(req.user);
+    if (!actor) {
+      return res.status(401).json({ error: 'User session invalid. Please log in again.' });
+    }
+    if (actor.role === 'VIEWER') {
+      return res.status(403).json({ error: 'Read-only users cannot generate reports.' });
+    }
+
     const { inspectionSessionId, companyName } = req.body;
     if (!inspectionSessionId) {
       return res.status(400).json({ error: 'Inspection session ID is required' });
@@ -35,6 +38,7 @@ export async function generateExcel(req: AuthRequest, res: Response) {
       include: {
         drawing: true,
         createdBy: true,
+        collaborators: { select: { userId: true } },
         balloons: {
           include: { measurement: true },
           orderBy: { balloonNumber: 'asc' }
@@ -46,9 +50,8 @@ export async function generateExcel(req: AuthRequest, res: Response) {
       return res.status(404).json({ error: 'Inspection session not found' });
     }
 
-    const userId = await resolveUserId(req.user);
-    if (!userId) {
-      return res.status(401).json({ error: 'User session invalid. Please log in again.' });
+    if (!canAccessSksSession(actor, session)) {
+      return res.status(403).json({ error: 'You do not have access to this inspection session.' });
     }
 
     const items = session.balloons.map((b) => ({
@@ -82,7 +85,7 @@ export async function generateExcel(req: AuthRequest, res: Response) {
         inspectionSessionId,
         type: 'EXCEL',
         filePath: excelPath,
-        generatedById: userId
+        generatedById: actor.id
       }
     });
 
@@ -99,6 +102,14 @@ export async function generateExcel(req: AuthRequest, res: Response) {
 
 export async function generateMarkedPdf(req: AuthRequest, res: Response) {
   try {
+    const actor = await getActor(req.user);
+    if (!actor) {
+      return res.status(401).json({ error: 'User session invalid. Please log in again.' });
+    }
+    if (actor.role === 'VIEWER') {
+      return res.status(403).json({ error: 'Read-only users cannot generate reports.' });
+    }
+
     const { inspectionSessionId } = req.body;
     if (!inspectionSessionId) {
       return res.status(400).json({ error: 'Inspection session ID is required' });
@@ -108,6 +119,7 @@ export async function generateMarkedPdf(req: AuthRequest, res: Response) {
       where: { id: inspectionSessionId },
       include: {
         drawing: true,
+        collaborators: { select: { userId: true } },
         balloons: {
           include: { measurement: true }
         }
@@ -118,9 +130,8 @@ export async function generateMarkedPdf(req: AuthRequest, res: Response) {
       return res.status(404).json({ error: 'Inspection session not found' });
     }
 
-    const userId = await resolveUserId(req.user);
-    if (!userId) {
-      return res.status(401).json({ error: 'User session invalid. Please log in again.' });
+    if (!canAccessSksSession(actor, session)) {
+      return res.status(403).json({ error: 'You do not have access to this inspection session.' });
     }
 
     const inputPdfPath = path.resolve(session.drawing.filePath);
@@ -142,14 +153,14 @@ export async function generateMarkedPdf(req: AuthRequest, res: Response) {
       leaderStartY: b.leaderStartY
     }));
 
-    const result = await requestMarkedUpPdf(inputPdfPath, outputPdfPath, balloonsData);
+    await requestMarkedUpPdf(inputPdfPath, outputPdfPath, balloonsData);
 
     const report = await prisma.report.create({
       data: {
         inspectionSessionId,
         type: 'MARKED_PDF',
         filePath: outputPdfPath,
-        generatedById: userId
+        generatedById: actor.id
       }
     });
 
@@ -166,10 +177,29 @@ export async function generateMarkedPdf(req: AuthRequest, res: Response) {
 
 export async function downloadReport(req: AuthRequest, res: Response) {
   try {
+    const actor = await getActor(req.user);
+    if (!actor) {
+      return res.status(401).json({ error: 'Authentication is required.' });
+    }
+
     const { id } = req.params;
-    const report = await prisma.report.findUnique({ where: { id } });
+    const report = await prisma.report.findUnique({
+      where: { id },
+      include: {
+        inspectionSession: {
+          select: {
+            createdById: true,
+            collaborators: { select: { userId: true } }
+          }
+        }
+      }
+    });
     if (!report) {
       return res.status(404).json({ error: 'Report record not found' });
+    }
+
+    if (!canAccessSksSession(actor, report.inspectionSession)) {
+      return res.status(403).json({ error: 'You do not have access to this report.' });
     }
 
     const filePath = path.resolve(report.filePath);
@@ -191,7 +221,29 @@ export async function downloadReport(req: AuthRequest, res: Response) {
 
 export async function getSessionReports(req: AuthRequest, res: Response) {
   try {
+    const actor = await getActor(req.user);
+    if (!actor) {
+      return res.status(401).json({ error: 'Authentication is required.' });
+    }
+
     const { sessionId } = req.params;
+    const session = await prisma.inspectionSession.findUnique({
+      where: { id: sessionId },
+      select: {
+        id: true,
+        createdById: true,
+        collaborators: { select: { userId: true } }
+      }
+    });
+
+    if (!session) {
+      return res.status(404).json({ error: 'Inspection session not found' });
+    }
+
+    if (!canAccessSksSession(actor, session)) {
+      return res.status(403).json({ error: 'You do not have access to this inspection session.' });
+    }
+
     const reports = await prisma.report.findMany({
       where: { inspectionSessionId: sessionId },
       orderBy: { createdAt: 'desc' },

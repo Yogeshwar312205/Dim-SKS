@@ -137,7 +137,7 @@ export default function SksHistoryPanel({ sessionId }: SksHistoryPanelProps) {
 
   if (loading) {
     return (
-      <Box display="flex" justifyContent="center" alignItems="center" minHeight="400px">
+      <Box sx={{ display: 'flex', justifyContent: 'center', alignItems: 'center', minHeight: '400px' }}>
         <CircularProgress />
       </Box>
     );
@@ -262,7 +262,7 @@ export default function SksHistoryPanel({ sessionId }: SksHistoryPanelProps) {
                   Top Candidates:
                 </Typography>
                 {details.topCandidates.map((c: any, idx: number) => (
-                  <Typography key={idx} variant="caption" display="block" color="text.secondary">
+                  <Typography key={idx} variant="caption" sx={{ display: 'block' }} color="text.secondary">
                     • {c.parameterName}: {c.value} {c.unit} (confidence: {(c.confidence * 100).toFixed(0)}%)
                   </Typography>
                 ))}
@@ -287,12 +287,12 @@ export default function SksHistoryPanel({ sessionId }: SksHistoryPanelProps) {
               sx={{ mt: 0.5 }} 
             />
             {details.correction && (
-              <Typography variant="caption" display="block" color="text.secondary" sx={{ mt: 0.5 }}>
+              <Typography variant="caption" sx={{ display: 'block', mt: 0.5 }} color="text.secondary">
                 <strong>Correction:</strong> {details.correction}
               </Typography>
             )}
             {details.comment && (
-              <Typography variant="caption" display="block" color="text.secondary">
+              <Typography variant="caption" sx={{ display: 'block' }} color="text.secondary">
                 <strong>Comment:</strong> {details.comment}
               </Typography>
             )}
@@ -381,7 +381,7 @@ export default function SksHistoryPanel({ sessionId }: SksHistoryPanelProps) {
           return (
             <TimelineItem key={event.id}>
               <TimelineOppositeContent color="text.secondary">
-                <Typography variant="caption" display="block">
+                <Typography variant="caption" sx={{ display: 'block' }}>
                   {format(new Date(event.timestamp), 'PPpp')}
                 </Typography>
                 <Chip

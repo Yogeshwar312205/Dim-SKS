@@ -10,9 +10,12 @@ import {
 import { useSksInspectionStore } from '../store/useSksInspectionStore';
 import { SksSessionLauncher } from '../components/Sks/SksSessionLauncher';
 import { SksEngineeringAnalysisPanel } from '../components/Sks/SksEngineeringAnalysisPanel';
-import { SksWorkflowPanel } from '../components/Sks/SksWorkflowPanel';
+import { SksCharacteristicMappingPanel } from '../components/Sks/SksCharacteristicMappingPanel';
 import { SksWorkspaceNavigation } from '../components/Sks/SksWorkspaceNavigation';
 import SksHistoryPanel from '../components/SksHistoryPanel';
+import { InspectionPlans } from './InspectionPlans';
+import { InspectionExecution } from './InspectionExecution';
+import { SksLirReports } from './SksLirReports';
 
 export const SksWorkspace: React.FC = () => {
   const [searchParams, setSearchParams] = useSearchParams();
@@ -25,6 +28,7 @@ export const SksWorkspace: React.FC = () => {
   const routeSessionId = searchParams.get('sessionId');
   const [drawings, setDrawings] = useState<Drawing[]>([]);
   const [activeSession, setActiveSession] = useState<SksWorkspaceSession | null>(null);
+  const [workspaceId, setWorkspaceId] = useState<string | null>(null);
   const [loadingWorkspace, setLoadingWorkspace] = useState(true);
   const [startingSession, setStartingSession] = useState(false);
   const [pageError, setPageError] = useState<string | null>(null);
@@ -44,6 +48,7 @@ export const SksWorkspace: React.FC = () => {
         if (!sessionId) {
           setActiveSession(null);
           setActiveSessionId(null);
+          setWorkspaceId(null);
           return;
         }
 
@@ -54,6 +59,7 @@ export const SksWorkspace: React.FC = () => {
         const workspace = workspaceResponse.data.workspace;
         setActiveSession(workspace.session);
         setActiveSessionId(workspace.inspectionSessionId);
+        setWorkspaceId(workspace.id);
       } catch (error: any) {
         if (!isMounted) return;
         setPageError(
@@ -63,6 +69,7 @@ export const SksWorkspace: React.FC = () => {
         );
         setActiveSession(null);
         setActiveSessionId(null);
+        setWorkspaceId(null);
       } finally {
         if (isMounted) setLoadingWorkspace(false);
       }
@@ -82,6 +89,7 @@ export const SksWorkspace: React.FC = () => {
       const session = workspace.session as SksWorkspaceSession;
       setActiveSession(session);
       setActiveSessionId(workspace.inspectionSessionId);
+      setWorkspaceId(workspace.id);
       setSearchParams({ sessionId: workspace.inspectionSessionId });
       setPageError(null);
       setActiveSection('engineering-analysis');
@@ -95,6 +103,7 @@ export const SksWorkspace: React.FC = () => {
   const handleClearSession = () => {
     setActiveSession(null);
     setActiveSessionId(null);
+    setWorkspaceId(null);
     setSearchParams({});
   };
 
@@ -113,7 +122,7 @@ export const SksWorkspace: React.FC = () => {
                     SKS Inspection Workspace
                   </h1>
                   <span className="rounded-full border border-cyan-200 bg-cyan-50 px-2.5 py-1 text-[9px] font-bold uppercase tracking-[0.16em] text-cyan-800 dark:border-cyan-900 dark:bg-cyan-950/50 dark:text-cyan-300">
-                    Phase 3B.2
+                    Phase 3C
                   </span>
                 </div>
                 <p className="mt-1.5 max-w-2xl text-sm leading-6 text-slate-600 dark:text-slate-400">
@@ -166,6 +175,55 @@ export const SksWorkspace: React.FC = () => {
 
         {activeSection === 'engineering-analysis' ? (
           <SksEngineeringAnalysisPanel session={activeSession} />
+        ) : activeSection === 'characteristic-mapping' ? (
+          activeSession && workspaceId ? (
+            <SksCharacteristicMappingPanel
+              activeSession={activeSession}
+              workspaceId={workspaceId}
+            />
+          ) : (
+            <div className="rounded-xl border border-slate-200 bg-white p-6 text-center shadow-sm dark:border-slate-800 dark:bg-slate-900">
+              <p className="text-sm text-slate-600 dark:text-slate-400">
+                Please select or create an inspection session to access characteristic mapping.
+              </p>
+            </div>
+          )
+        ) : activeSection === 'inspection-plan' ? (
+          activeSession && workspaceId ? (
+            <div className="rounded-2xl border border-slate-200 bg-white shadow-sm dark:border-slate-800 dark:bg-slate-900 overflow-hidden">
+              <InspectionPlans workspaceId={workspaceId} />
+            </div>
+          ) : (
+            <div className="rounded-xl border border-slate-200 bg-white p-6 text-center shadow-sm dark:border-slate-800 dark:bg-slate-900">
+              <p className="text-sm text-slate-600 dark:text-slate-400">
+                Please select or create an inspection session to access inspection plans.
+              </p>
+            </div>
+          )
+        ) : activeSection === 'inspection-entry' ? (
+          activeSession && workspaceId ? (
+            <div className="rounded-2xl border border-slate-200 bg-white shadow-sm dark:border-slate-800 dark:bg-slate-900 overflow-hidden">
+              <InspectionExecution workspaceId={workspaceId} />
+            </div>
+          ) : (
+            <div className="rounded-xl border border-slate-200 bg-white p-6 text-center shadow-sm dark:border-slate-800 dark:bg-slate-900">
+              <p className="text-sm text-slate-600 dark:text-slate-400">
+                Please select or create an inspection session to access inspection execution.
+              </p>
+            </div>
+          )
+        ) : activeSection === 'lir-report' ? (
+          activeSession && workspaceId ? (
+            <div className="rounded-2xl border border-slate-200 bg-white shadow-sm dark:border-slate-800 dark:bg-slate-900 overflow-hidden">
+              <SksLirReports workspaceId={workspaceId} />
+            </div>
+          ) : (
+            <div className="rounded-xl border border-slate-200 bg-white p-6 text-center shadow-sm dark:border-slate-800 dark:bg-slate-900">
+              <p className="text-sm text-slate-600 dark:text-slate-400">
+                Please select or create an inspection session to access LIR reports.
+              </p>
+            </div>
+          )
         ) : activeSection === 'history' ? (
           activeSession ? (
             <SksHistoryPanel sessionId={activeSession.id} />
@@ -176,12 +234,7 @@ export const SksWorkspace: React.FC = () => {
               </p>
             </div>
           )
-        ) : (
-          <SksWorkflowPanel
-            section={activeSection}
-            activeSession={activeSession}
-          />
-        )}
+        ) : null}
       </div>
     </div>
   );

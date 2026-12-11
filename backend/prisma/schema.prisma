@@ -25,6 +25,25 @@ model User {
   registeredSksWorkspaces SksWorkspace[] @relation("SksWorkspaceRegisteredBy")
   initiatedEngineeringAnalysisRuns EngineeringAnalysisRun[] @relation("EngineeringAnalysisRunInitiator")
   engineeringAnalysisReviews EngineeringAnalysisReview[] @relation("EngineeringAnalysisReviewReviewer")
+  
+  // Phase 3C: Characteristic Mapping
+  characteristicsCreated          Characteristic[]
+  characteristicMappingsCreated   CharacteristicMapping[]
+  characteristicMappingDeletedBy  CharacteristicMapping[] @relation("DeletedMappings")
+  characteristicMappingReviews    CharacteristicMappingReview[]
+  characteristicSourcesUploaded   CharacteristicSource[]
+  
+  // Phase 3D: Inspection Plan
+  inspectionPlansCreated          InspectionPlan[]
+  inspectionPlanReviews           InspectionPlanReview[]
+  
+  // Phase 3E: Inspection Execution
+  inspectionExecutionRuns         InspectionExecutionRun[]
+  inspectionObservations          InspectionObservation[]
+  inspectionObservationCorrections InspectionObservationCorrection[]
+  
+  // Phase 3F: SKS LIR Reports
+  sksLirReportsGenerated          SksLirReport[]
 }
 
 model Drawing {
@@ -60,6 +79,11 @@ model InspectionSession {
   collaborators InspectionCollaborator[]
   reports       Report[]
   sksWorkspace  SksWorkspace?
+  
+  // Phase 3D/3E/3F
+  inspectionPlans         InspectionPlan[]
+  inspectionExecutionRuns InspectionExecutionRun[]
+  sksLirReports           SksLirReport[]
 }
 
 model Balloon {
@@ -142,6 +166,15 @@ model SksWorkspace {
 
   @@index([registeredById])
   engineeringAnalysisRuns EngineeringAnalysisRun[]
+  
+  // Phase 3C: Characteristic Mapping
+  characteristicSources           CharacteristicSource[]
+  characteristicMappings          CharacteristicMapping[]
+  
+  // Phase 3D/3E/3F
+  inspectionPlans                 InspectionPlan[]
+  inspectionExecutionRuns         InspectionExecutionRun[]
+  sksLirReports                   SksLirReport[]
 }
 
 model EngineeringAnalysisRun {
@@ -181,6 +214,9 @@ model EngineeringAnalysisCandidate {
   createdAt                DateTime @default(now())
 
   reviews EngineeringAnalysisReview[]
+  
+  // Phase 3C: Characteristic Mapping
+  characteristic                  Characteristic?
 
   @@unique([analysisRunId, candidateIndex])
 }
@@ -199,4 +235,314 @@ model EngineeringAnalysisReview {
 
   @@unique([candidateId, sequence])
   @@index([reviewerId, createdAt])
+}
+
+// ============================================================================
+// Phase 3C: Characteristic Mapping
+// ============================================================================
+
+model CharacteristicSource {
+  id               String   @id @default(uuid())
+  sksWorkspaceId   String
+  workspace        SksWorkspace @relation(fields: [sksWorkspaceId], references: [id], onDelete: Cascade)
+  sourceType       String   // "NOMENCLATURE", "LIR", "DRAWING", "MANUAL"
+  documentName     String
+  documentPath     String?
+  revision         String?
+  uploadedById     String?
+  uploadedBy       User?    @relation(fields: [uploadedById], references: [id], onDelete: SetNull)
+  createdAt        DateTime @default(now())
+  
+  characteristics  Characteristic[]
+  
+  @@index([sksWorkspaceId, sourceType])
+}
+
+model Characteristic {
+  id                       String   @id @default(uuid())
+  sourceId                 String
+  source                   CharacteristicSource @relation(fields: [sourceId], references: [id], onDelete: Cascade)
+  sourceType               String   // "NOMENCLATURE", "LIR", "DRAWING"
+  characteristicNumber     String?  // e.g., "1", "2a", "3.1" (from nomenclature/LIR)
+  description              String
+  specification            String?  // Nominal value, tolerance, etc.
+  unit                     String?
+  pageReference            Int?
+  locationReference        String?  // View reference, section, detail
+  drawingCandidateId       String?  @unique  // Link to EngineeringAnalysisCandidate if from drawing
+  drawingCandidate         EngineeringAnalysisCandidate? @relation(fields: [drawingCandidateId], references: [id], onDelete: SetNull)
+  metadata                 String   // JSON: tolerances, ranges, source-specific data
+  createdById              String
+  createdBy                User     @relation(fields: [createdById], references: [id], onDelete: Restrict)
+  createdAt                DateTime @default(now())
+  
+  mappingsFrom             CharacteristicMapping[] @relation("FromCharacteristic")
+  mappingsTo               CharacteristicMapping[] @relation("ToCharacteristic")
+  
+  // Phase 3D
+  inspectionPlanItems      InspectionPlanItem[]
+  
+  @@index([sourceId, sourceType])
+  @@index([drawingCandidateId])
+}
+
+model CharacteristicMapping {
+  id                   String   @id @default(uuid())
+  sksWorkspaceId       String
+  workspace            SksWorkspace @relation(fields: [sksWorkspaceId], references: [id], onDelete: Cascade)
+  fromCharacteristicId String
+  fromCharacteristic   Characteristic @relation("FromCharacteristic", fields: [fromCharacteristicId], references: [id], onDelete: Cascade)
+  toCharacteristicId   String
+  toCharacteristic     Characteristic @relation("ToCharacteristic", fields: [toCharacteristicId], references: [id], onDelete: Cascade)
+  mappingType          String   // "DRAWING_TO_NOMENCLATURE", "NOMENCLATURE_TO_LIR", "DRAWING_TO_LIR"
+  status               String   // "UNMAPPED", "SUGGESTED", "UNCONFIRMED", "CONFIRMED", "REJECTED"
+  explanation          String?  // Why this mapping was suggested/created
+  createdById          String
+  createdBy            User     @relation(fields: [createdById], references: [id], onDelete: Restrict)
+  createdAt            DateTime @default(now())
+  deletedAt            DateTime? // Soft delete: preserves audit trail
+  deletedById          String?
+  deletedBy            User?    @relation("DeletedMappings", fields: [deletedById], references: [id], onDelete: Restrict)
+  
+  reviews              CharacteristicMappingReview[]
+  
+  // Phase 3D
+  inspectionPlanItems  InspectionPlanItem[]
+  
+  @@unique([fromCharacteristicId, toCharacteristicId])
+  @@index([sksWorkspaceId, status])
+  @@index([mappingType, status])
+  @@index([deletedAt])
+}
+
+model CharacteristicMappingReview {
+  id         String   @id @default(uuid())
+  mappingId  String
+  mapping    CharacteristicMapping @relation(fields: [mappingId], references: [id], onDelete: Cascade)
+  reviewerId String
+  reviewer   User     @relation(fields: [reviewerId], references: [id], onDelete: Restrict)
+  sequence   Int      // Sequential review number
+  decision   String   // "CONFIRM", "REJECT", "REQUEST_CLARIFICATION"
+  correction String?  // Suggested corrections if rejecting
+  comment    String?
+  createdAt  DateTime @default(now())
+  
+  @@unique([mappingId, sequence])
+  @@index([reviewerId, createdAt])
+}
+
+// ============================================================================
+// PHASE 3D: INSPECTION PLAN
+// ============================================================================
+
+model InspectionPlan {
+  id                   String   @id @default(uuid())
+  sksWorkspaceId       String
+  workspace            SksWorkspace @relation(fields: [sksWorkspaceId], references: [id], onDelete: Cascade)
+  inspectionSessionId  String
+  inspectionSession    InspectionSession @relation(fields: [inspectionSessionId], references: [id], onDelete: Cascade)
+  
+  planNumber           String   // e.g., "IP-001"
+  revision             Int      @default(1)
+  title                String
+  description          String?
+  status               String   // DRAFT, IN_REVIEW, APPROVED, REJECTED, SUPERSEDED
+  
+  createdById          String
+  createdBy            User     @relation(fields: [createdById], references: [id], onDelete: Restrict)
+  createdAt            DateTime @default(now())
+  updatedAt            DateTime @updatedAt
+  
+  approvedAt           DateTime?
+  approvedById         String?
+  supersededById       String?   // References newer revision
+  
+  items                InspectionPlanItem[]
+  reviews              InspectionPlanReview[]
+  executionRuns        InspectionExecutionRun[]
+  sksLirReports        SksLirReport[]
+  
+  @@unique([sksWorkspaceId, planNumber, revision])
+  @@index([sksWorkspaceId, status])
+  @@index([inspectionSessionId])
+}
+
+model InspectionPlanItem {
+  id                      String   @id @default(uuid())
+  planId                  String
+  plan                    InspectionPlan @relation(fields: [planId], references: [id], onDelete: Cascade)
+  
+  sequence                Int
+  characteristicId        String?
+  characteristic          Characteristic? @relation(fields: [characteristicId], references: [id], onDelete: SetNull)
+  mappingId               String?
+  mapping                 CharacteristicMapping? @relation(fields: [mappingId], references: [id], onDelete: SetNull)
+  
+  // Immutable snapshots for traceability
+  characteristicNumber    String?
+  characteristicName      String
+  drawingReference        String?
+  nomenclatureReference   String?
+  lirReference            String?
+  specification           String?
+  upperTolerance          Float?
+  lowerTolerance          Float?
+  unit                    String?
+  
+  measurementMethod       String   // DIMENSIONAL, VISUAL, FUNCTIONAL, COORDINATE
+  instrumentRequirement   String?  // e.g., "Caliper ±0.01mm", "CMM"
+  inspectionType          String   // FIRST_ARTICLE, PRODUCTION, FINAL
+  acceptanceCriteria      String   // e.g., "Within tolerance", "No defects", "Pass/Fail"
+  sampleSize              Int      @default(1)
+  
+  remarks                 String?
+  createdAt               DateTime @default(now())
+  
+  observations            InspectionObservation[]
+  
+  @@index([planId, sequence])
+  @@index([characteristicId])
+}
+
+model InspectionPlanReview {
+  id              String   @id @default(uuid())
+  planId          String
+  plan            InspectionPlan @relation(fields: [planId], references: [id], onDelete: Cascade)
+  reviewerId      String
+  reviewer        User     @relation(fields: [reviewerId], references: [id], onDelete: Restrict)
+  
+  action          String   // APPROVE, REJECT, REQUEST_CHANGES
+  comment         String?
+  previousStatus  String
+  newStatus       String
+  createdAt       DateTime @default(now())
+  
+  @@index([planId, createdAt])
+  @@index([reviewerId])
+}
+
+// ============================================================================
+// PHASE 3E: INSPECTION EXECUTION
+// ============================================================================
+
+model InspectionExecutionRun {
+  id                   String   @id @default(uuid())
+  sksWorkspaceId       String
+  workspace            SksWorkspace @relation(fields: [sksWorkspaceId], references: [id], onDelete: Cascade)
+  inspectionSessionId  String
+  inspectionSession    InspectionSession @relation(fields: [inspectionSessionId], references: [id], onDelete: Cascade)
+  
+  planId               String
+  plan                 InspectionPlan @relation(fields: [planId], references: [id], onDelete: Restrict)
+  
+  runNumber            String   // e.g., "RUN-001"
+  status               String   // DRAFT, IN_PROGRESS, SUBMITTED, UNDER_REVIEW, COMPLETED
+  
+  inspectorId          String
+  inspector            User     @relation(fields: [inspectorId], references: [id], onDelete: Restrict)
+  
+  startedAt            DateTime @default(now())
+  submittedAt          DateTime?
+  completedAt          DateTime?
+  
+  remarks              String?
+  
+  observations         InspectionObservation[]
+  sksLirReports        SksLirReport[]
+  
+  @@unique([sksWorkspaceId, runNumber])
+  @@index([sksWorkspaceId, status])
+  @@index([planId])
+  @@index([inspectorId])
+}
+
+model InspectionObservation {
+  id                   String   @id @default(uuid())
+  executionRunId       String
+  executionRun         InspectionExecutionRun @relation(fields: [executionRunId], references: [id], onDelete: Cascade)
+  
+  planItemId           String
+  planItem             InspectionPlanItem @relation(fields: [planItemId], references: [id], onDelete: Restrict)
+  
+  sampleIndex          Int      @default(1)
+  actualValue          String?  // Numerical or text observation
+  actualNumeric        Float?   // Parsed numeric value for evaluation
+  unit                 String?
+  
+  evaluationStatus     String   // PASS, FAIL, PENDING, UNRESOLVED_CRITERIA
+  evaluationReason     String?  // e.g., "Within tolerance", "Out of spec", "Missing criteria"
+  
+  remarks              String?
+  evidenceMetadata     String?  // JSON: attachment references, timestamps
+  
+  inspectorId          String
+  inspector            User     @relation(fields: [inspectorId], references: [id], onDelete: Restrict)
+  recordedAt           DateTime @default(now())
+  updatedAt            DateTime @updatedAt
+  
+  corrections          InspectionObservationCorrection[]
+  
+  @@unique([executionRunId, planItemId, sampleIndex])
+  @@index([executionRunId])
+  @@index([planItemId])
+  @@index([evaluationStatus])
+}
+
+model InspectionObservationCorrection {
+  id                   String   @id @default(uuid())
+  observationId        String
+  observation          InspectionObservation @relation(fields: [observationId], references: [id], onDelete: Cascade)
+  
+  previousValue        String?
+  correctedValue       String?
+  previousNumeric      Float?
+  correctedNumeric     Float?
+  
+  previousStatus       String
+  correctedStatus      String
+  
+  correctionReason     String   // Mandatory: why was this corrected
+  
+  correctedById        String
+  correctedBy          User     @relation(fields: [correctedById], references: [id], onDelete: Restrict)
+  correctedAt          DateTime @default(now())
+  
+  @@index([observationId, correctedAt])
+  @@index([correctedById])
+}
+
+// ============================================================================
+// PHASE 3F: SKS LIR REPORT
+// ============================================================================
+
+model SksLirReport {
+  id                   String   @id @default(uuid())
+  sksWorkspaceId       String
+  workspace            SksWorkspace @relation(fields: [sksWorkspaceId], references: [id], onDelete: Cascade)
+  inspectionSessionId  String
+  inspectionSession    InspectionSession @relation(fields: [inspectionSessionId], references: [id], onDelete: Cascade)
+  
+  planId               String
+  plan                 InspectionPlan @relation(fields: [planId], references: [id], onDelete: Restrict)
+  
+  executionRunId       String
+  executionRun         InspectionExecutionRun @relation(fields: [executionRunId], references: [id], onDelete: Restrict)
+  
+  reportNumber         String   // e.g., "LIR-001"
+  status               String   // DRAFT, PENDING_TEMPLATE, GENERATED, APPROVED
+  templateVersion      String?  // e.g., "SKS-LIR-v2.0"
+  
+  filePath             String?
+  fileSize             Int?
+  
+  generatedById        String
+  generatedBy          User     @relation(fields: [generatedById], references: [id], onDelete: Restrict)
+  generatedAt          DateTime @default(now())
+  
+  metadata             String?  // JSON: validation results, missing data summary
+  
+  @@unique([sksWorkspaceId, reportNumber])
+  @@index([sksWorkspaceId, status])
+  @@index([planId])
+  @@index([executionRunId])
 }

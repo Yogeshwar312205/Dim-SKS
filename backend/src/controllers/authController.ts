@@ -18,8 +18,14 @@ export async function register(req: Request, res: Response) {
       return res.status(400).json({ error: 'User with this email already exists' });
     }
 
+    if (role !== undefined && role !== null && role !== 'INSPECTOR') {
+      return res.status(403).json({
+        error: 'Self-registration cannot assign privileged or custom roles. New accounts default to INSPECTOR.'
+      });
+    }
+
     const passwordHash = await bcrypt.hash(password, 10);
-    const userRole = role || 'INSPECTOR';
+    const userRole = 'INSPECTOR';
 
     const user = await prisma.user.create({
       data: {

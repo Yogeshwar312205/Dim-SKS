@@ -91,6 +91,19 @@ const panels: Record<
       'Report cells for unrecorded observations will remain blank or pending.',
       'No example LIR measurements are included as actual results.'
     ]
+  },
+  'history': {
+    title: 'History',
+    eyebrow: 'Activity log',
+    description:
+      'View all workspace activity including analysis runs, reviews, mappings, and changes.',
+    nextPhase: 'Phase 3G',
+    icon: FileSpreadsheet,
+    points: [
+      'Complete audit trail of all workspace activities.',
+      'Review history with timestamps and user attribution.',
+      'No data is deleted from the history log.'
+    ]
   }
 };
 

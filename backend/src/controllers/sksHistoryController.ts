@@ -1,8 +1,17 @@
-import { Request, Response } from 'express';
+import { Response } from 'express';
 import { PrismaClient } from '@prisma/client';
-import { AuthRequest } from '../middleware/authMiddleware';
+import { AuthRequest, AuthUser } from '../middleware/authMiddleware';
+import { canAccessSksSession } from '../services/sksWorkspaceAccess';
 
 const prisma = new PrismaClient();
+
+async function getActor(reqUser?: AuthUser) {
+  if (!reqUser?.id) return null;
+  return prisma.user.findUnique({
+    where: { id: reqUser.id },
+    select: { id: true, role: true }
+  });
+}
 
 /**
  * SKS History Controller
@@ -30,6 +39,11 @@ interface HistoryEvent {
  */
 export async function getSksSessionHistory(req: AuthRequest, res: Response) {
   try {
+    const actor = await getActor(req.user);
+    if (!actor) {
+      return res.status(401).json({ error: 'Authentication is required.' });
+    }
+
     const { sessionId } = req.params;
 
     // Verify session exists and user has access
@@ -37,12 +51,17 @@ export async function getSksSessionHistory(req: AuthRequest, res: Response) {
       where: { id: sessionId },
       include: {
         createdBy: { select: { id: true, name: true, role: true } },
+        collaborators: { select: { userId: true } },
         drawing: { select: { name: true, revision: true, filePath: true, pageCount: true } }
       }
     });
 
     if (!session) {
       return res.status(404).json({ error: 'Session not found' });
+    }
+
+    if (!canAccessSksSession(actor, session)) {
+      return res.status(403).json({ error: 'You do not have access to this inspection session.' });
     }
 
     const history: HistoryEvent[] = [];
@@ -252,6 +271,101 @@ export async function getSksSessionHistory(req: AuthRequest, res: Response) {
           });
         }
       }
+
+      // 8b. Phase 3C Characteristic Mapping Events
+      const charSources = await prisma.characteristicSource.findMany({
+        where: { sksWorkspaceId: workspace.id },
+        include: {
+          uploadedBy: { select: { id: true, name: true, role: true } }
+        },
+        orderBy: { createdAt: 'asc' }
+      });
+
+      for (const src of charSources) {
+        if (src.uploadedBy) {
+          history.push({
+            id: `char-source-${src.id}`,
+            timestamp: src.createdAt,
+            phase: 'CHARACTERISTIC_SOURCE_ADDED',
+            actor: src.uploadedBy,
+            details: {
+              sourceType: src.sourceType,
+              documentName: src.documentName,
+              revision: src.revision
+            }
+          });
+        }
+      }
+
+      const charMappings = await prisma.characteristicMapping.findMany({
+        where: { sksWorkspaceId: workspace.id },
+        // Include soft-deleted mappings for complete audit trail
+        include: {
+          createdBy: { select: { id: true, name: true, role: true } },
+          deletedBy: { select: { id: true, name: true, role: true } },
+          fromCharacteristic: { select: { sourceType: true, description: true, characteristicNumber: true } },
+          toCharacteristic: { select: { sourceType: true, description: true, characteristicNumber: true } },
+          reviews: {
+            include: {
+              reviewer: { select: { id: true, name: true, role: true } }
+            },
+            orderBy: { sequence: 'asc' }
+          }
+        },
+        orderBy: { createdAt: 'asc' }
+      });
+
+      for (const mapping of charMappings) {
+        history.push({
+          id: `char-mapping-${mapping.id}`,
+          timestamp: mapping.createdAt,
+          phase: 'CHARACTERISTIC_MAPPING_CREATED',
+          actor: mapping.createdBy,
+          details: {
+            mappingType: mapping.mappingType,
+            status: mapping.status,
+            from: mapping.fromCharacteristic.description,
+            to: mapping.toCharacteristic.description
+          }
+        });
+
+        for (const rev of mapping.reviews) {
+          history.push({
+            id: `char-mapping-review-${rev.id}`,
+            timestamp: rev.createdAt,
+            phase: 'MAPPING_REVIEWED',
+            actor: rev.reviewer,
+            details: {
+              decision: rev.decision,
+              mappingType: mapping.mappingType,
+              from: mapping.fromCharacteristic.description,
+              to: mapping.toCharacteristic.description,
+              comment: rev.comment,
+              correction: rev.correction
+            }
+          });
+        }
+
+        // Add deletion event if mapping was soft-deleted
+        if (mapping.deletedAt && mapping.deletedBy) {
+          history.push({
+            id: `char-mapping-deleted-${mapping.id}`,
+            timestamp: mapping.deletedAt,
+            phase: 'CHARACTERISTIC_MAPPING_DELETED',
+            actor: {
+              id: mapping.deletedBy.id,
+              name: mapping.deletedBy.name,
+              role: mapping.deletedBy.role
+            },
+            details: {
+              mappingType: mapping.mappingType,
+              status: mapping.status,
+              from: mapping.fromCharacteristic.description,
+              to: mapping.toCharacteristic.description
+            }
+          });
+        }
+      }
     }
 
     // 9. Reports Generated
@@ -302,20 +416,35 @@ export async function getSksSessionHistory(req: AuthRequest, res: Response) {
  */
 export async function getSksWorkspaceHistory(req: AuthRequest, res: Response) {
   try {
+    const actor = await getActor(req.user);
+    if (!actor) {
+      return res.status(401).json({ error: 'Authentication is required.' });
+    }
+
     const { workspaceId } = req.params;
 
-    // Verify workspace exists
+    // Verify workspace exists and actor has access
     const workspace = await prisma.sksWorkspace.findUnique({
       where: { id: workspaceId },
       include: {
         inspectionSession: {
-          select: { id: true, name: true, partNumber: true }
+          select: {
+            id: true,
+            name: true,
+            partNumber: true,
+            createdById: true,
+            collaborators: { select: { userId: true } }
+          }
         }
       }
     });
 
     if (!workspace) {
       return res.status(404).json({ error: 'Workspace not found' });
+    }
+
+    if (!canAccessSksSession(actor, workspace.inspectionSession)) {
+      return res.status(403).json({ error: 'You do not have access to this workspace.' });
     }
 
     // Fetch history for the workspace's inspection session

@@ -10,6 +10,14 @@ import reportRoutes from './routes/reportRoutes';
 import engineeringAnalysisRoutes from './routes/engineeringAnalysisRoutes';
 import sksWorkspaceRoutes from './routes/sksWorkspaceRoutes';
 import sksHistoryRoutes from './routes/sksHistoryRoutes';
+// Phase 3C: Characteristic Mapping
+import characteristicSourceRoutes from './routes/characteristicSourceRoutes';
+import characteristicRoutes from './routes/characteristicRoutes';
+import characteristicMappingRoutes from './routes/characteristicMappingRoutes';
+// Phase 3D/3E/3F
+import inspectionPlanRoutes from './routes/inspectionPlanRoutes';
+import inspectionExecutionRoutes from './routes/inspectionExecutionRoutes';
+import sksLirReportRoutes from './routes/sksLirReportRoutes';
 
 const app = express();
 
@@ -36,6 +44,14 @@ app.use('/api/reports', reportRoutes);
 app.use('/api/engineering-analysis', engineeringAnalysisRoutes);
 app.use('/api/sks/workspaces', sksWorkspaceRoutes);
 app.use('/api/sks/history', sksHistoryRoutes);
+// Phase 3C: Characteristic Mapping
+app.use('/api/sks', characteristicSourceRoutes);
+app.use('/api/sks', characteristicRoutes);
+app.use('/api/sks', characteristicMappingRoutes);
+// Phase 3D/3E/3F
+app.use('/api/sks', inspectionPlanRoutes);
+app.use('/api/sks', inspectionExecutionRoutes);
+app.use('/api/sks', sksLirReportRoutes);
 
 // Error handling middleware
 app.use((err: any, req: express.Request, res: express.Response, next: express.NextFunction) => {

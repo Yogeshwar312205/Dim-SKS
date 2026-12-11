@@ -8,7 +8,6 @@ export const Register: React.FC = () => {
   const [name, setName] = useState('');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
-  const [role, setRole] = useState('INSPECTOR');
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -21,7 +20,7 @@ export const Register: React.FC = () => {
     setError(null);
 
     try {
-      const res = await api.post('/auth/register', { name, email, password, role });
+      const res = await api.post('/auth/register', { name, email, password });
       loginStore(res.data.token, res.data.user);
       navigate('/dashboard');
     } catch (err: any) {
@@ -100,22 +99,13 @@ export const Register: React.FC = () => {
             </div>
           </div>
 
-          <div>
-            <label className="block text-xs font-semibold text-slate-400 uppercase tracking-wider mb-1">
-              Role Permission
-            </label>
-            <div className="relative">
-              <Shield className="w-4 h-4 text-slate-500 absolute left-3.5 top-3" />
-              <select
-                value={role}
-                onChange={(e) => setRole(e.target.value)}
-                className="w-full bg-slate-950 border border-slate-800 rounded-xl pl-10 pr-4 py-2 text-white focus:outline-none focus:border-blue-500 font-mono"
-              >
-                <option value="INSPECTOR">INSPECTOR (Quality Control)</option>
-                <option value="ENGINEER">ENGINEER (Manufacturing)</option>
-                <option value="ADMIN">ADMIN (Quality Lead)</option>
-                <option value="VIEWER">VIEWER (Auditor)</option>
-              </select>
+          <div className="rounded-xl border border-slate-800 bg-slate-950/70 px-3.5 py-2.5 text-xs text-slate-300 flex items-start gap-2.5">
+            <Shield className="w-4 h-4 text-cyan-400 shrink-0 mt-0.5" />
+            <div>
+              <span className="font-mono font-semibold text-white">Default Role: INSPECTOR</span>
+              <p className="text-[11px] text-slate-400 mt-0.5">
+                New accounts are provisioned as INSPECTOR. An administrator must grant ENGINEER or ADMIN roles.
+              </p>
             </div>
           </div>
 
