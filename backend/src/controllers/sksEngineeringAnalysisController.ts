@@ -14,6 +14,8 @@ import {
   parseEngineeringAnalysisOutput,
   parseEngineeringReviewRequest
 } from '../services/sksEngineeringAnalysisPolicy';
+import { exportEngineeringAnalysisToExcel } from '../services/engineeringAnalysisExporter';
+import path from 'path';
 
 const prisma = new PrismaClient();
 const EXTRACTION_MODES = new Set(['auto', 'vector', 'non-vector', 'ai']);
@@ -421,5 +423,61 @@ export async function reviewEngineeringAnalysisCandidate(
     });
   } catch (error) {
     return sendError(res, error, 'Review SKS engineering-analysis candidate error');
+  }
+}
+
+export async function exportEngineeringAnalysisRun(
+  req: AuthRequest,
+  res: Response
+) {
+  try {
+    const actor = await getActor(prisma, req.user?.id);
+    const run = await prisma.engineeringAnalysisRun.findUnique({
+      where: { id: req.params.runId },
+      include: {
+        workspace: {
+          include: {
+            inspectionSession: {
+              select: {
+                id: true,
+                createdById: true,
+                collaborators: { select: { userId: true } }
+              }
+            }
+          }
+        }
+      }
+    });
+
+    if (
+      !run ||
+      !canAccessSksSession(actor, run.workspace.inspectionSession)
+    ) {
+      return res.status(404).json({ error: 'Engineering-analysis run was not found.' });
+    }
+
+    const format = req.query.format === 'standard' ? 'standard' : 'sks';
+    const filePath = await exportEngineeringAnalysisToExcel({
+      runId: req.params.runId,
+      format
+    });
+
+    const fileName = path.basename(filePath);
+    
+    // Set proper headers for Excel file download
+    res.setHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
+    res.setHeader('Content-Disposition', `attachment; filename="${fileName}"`);
+    res.setHeader('Cache-Control', 'no-cache');
+    
+    return res.download(filePath, fileName, (err) => {
+      if (err) {
+        console.error('Error downloading file:', err);
+        if (!res.headersSent) {
+          return res.status(500).json({ error: 'Failed to download file' });
+        }
+      }
+    });
+  } catch (error) {
+    return sendError(res, error, 'Export SKS engineering-analysis run error');
   }
 }

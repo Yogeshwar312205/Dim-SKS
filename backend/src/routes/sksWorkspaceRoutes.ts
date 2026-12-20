@@ -8,7 +8,8 @@ import {
   createEngineeringAnalysisRun,
   getEngineeringAnalysisRun,
   listEngineeringAnalysisRuns,
-  reviewEngineeringAnalysisCandidate
+  reviewEngineeringAnalysisCandidate,
+  exportEngineeringAnalysisRun
 } from '../controllers/sksEngineeringAnalysisController';
 import { authenticateToken } from '../middleware/authMiddleware';
 
@@ -27,6 +28,7 @@ router.post(
   createEngineeringAnalysisRun
 );
 router.get('/analysis-runs/:runId', getEngineeringAnalysisRun);
+router.get('/analysis-runs/:runId/export', exportEngineeringAnalysisRun);
 router.post(
   '/analysis-candidates/:candidateId/reviews',
   reviewEngineeringAnalysisCandidate

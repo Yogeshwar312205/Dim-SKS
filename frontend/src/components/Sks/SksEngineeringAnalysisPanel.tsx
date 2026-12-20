@@ -2,6 +2,7 @@ import React, { FormEvent, useEffect, useState } from 'react';
 import {
   AlertTriangle,
   Check,
+  Download,
   LoaderCircle,
   Play,
   ShieldCheck,
@@ -151,27 +152,45 @@ const CandidateCard: React.FC<CandidateCardProps> = ({
       <div className="mt-4 grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
         <div className="rounded-lg bg-slate-50 p-3 dark:bg-slate-950/60">
           <p className="text-[9px] font-bold uppercase tracking-wider text-slate-500">
-            AI parameter
+            {latestCorrection ? 'Parameter (Corrected)' : 'AI parameter'}
           </p>
           <p className="mt-1 text-xs font-semibold text-slate-800 dark:text-slate-200">
-            {formatParameter(candidate.normalizedParameterName)}
+            {formatParameter(latestCorrection?.normalizedParameterName || candidate.normalizedParameterName)}
           </p>
+          {latestCorrection && (
+            <p className="mt-1 text-[9px] text-slate-500 line-through">
+              AI: {formatParameter(candidate.normalizedParameterName)}
+            </p>
+          )}
         </div>
         <div className="rounded-lg bg-slate-50 p-3 dark:bg-slate-950/60">
           <p className="text-[9px] font-bold uppercase tracking-wider text-slate-500">
-            Extracted value
+            {latestCorrection ? 'Value (Corrected)' : 'Extracted value'}
           </p>
           <p className="mt-1 text-xs font-semibold text-slate-800 dark:text-slate-200">
-            {candidate.value ?? 'Not extracted'} {candidate.unit || ''}
+            {latestCorrection?.value !== undefined && latestCorrection?.value !== null
+              ? String(latestCorrection.value)
+              : (candidate.value ?? 'Not extracted')}{' '}
+            {latestCorrection?.unit || candidate.unit || ''}
           </p>
+          {latestCorrection && (
+            <p className="mt-1 text-[9px] text-slate-500 line-through">
+              AI: {candidate.value ?? 'Not extracted'} {candidate.unit || ''}
+            </p>
+          )}
         </div>
         <div className="rounded-lg bg-slate-50 p-3 dark:bg-slate-950/60">
           <p className="text-[9px] font-bold uppercase tracking-wider text-slate-500">
-            Drawing location
+            {latestCorrection ? 'Location (Corrected)' : 'Drawing location'}
           </p>
           <p className="mt-1 text-xs font-semibold text-slate-800 dark:text-slate-200">
-            Page {candidate.pageNumber} · {candidate.viewReference || 'Unknown view'}
+            Page {latestCorrection?.pageNumber || candidate.pageNumber} · {latestCorrection?.viewReference || candidate.viewReference || 'Unknown view'}
           </p>
+          {latestCorrection && (
+            <p className="mt-1 text-[9px] text-slate-500 line-through">
+              AI: Page {candidate.pageNumber} · {candidate.viewReference || 'Unknown view'}
+            </p>
+          )}
         </div>
         <div className="rounded-lg bg-slate-50 p-3 dark:bg-slate-950/60">
           <p className="text-[9px] font-bold uppercase tracking-wider text-slate-500">
@@ -381,10 +400,61 @@ export const SksEngineeringAnalysisPanel: React.FC<SksEngineeringAnalysisPanelPr
   const [startingRun, setStartingRun] = useState(false);
   const [reviewingCandidateId, setReviewingCandidateId] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [exportingRun, setExportingRun] = useState(false);
 
   const loadRun = async (runId: string) => {
     const response = await api.get(`/sks/workspaces/analysis-runs/${encodeURIComponent(runId)}`);
     setRun(response.data.run);
+  };
+
+  const exportToExcel = async (format: 'sks' | 'standard' = 'sks') => {
+    if (!selectedRunId) return;
+    setExportingRun(true);
+    setError(null);
+    try {
+      const response = await api.get(
+        `/sks/workspaces/analysis-runs/${encodeURIComponent(selectedRunId)}/export?format=${format}`,
+        { 
+          responseType: 'blob',
+          headers: {
+            'Accept': 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
+          }
+        }
+      );
+      
+      // Create blob with proper Excel MIME type
+      const blob = new Blob([response.data], { 
+        type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' 
+      });
+      const url = window.URL.createObjectURL(blob);
+      const link = document.createElement('a');
+      link.href = url;
+      
+      // Extract filename from Content-Disposition header or create a default
+      const contentDisposition = response.headers['content-disposition'];
+      let fileName = `Engineering_Analysis_${format.toUpperCase()}_${Date.now()}.xlsx`;
+      if (contentDisposition) {
+        const fileNameMatch = contentDisposition.match(/filename[^;=\n]*=((['"]).*?\2|[^;\n]*)/);
+        if (fileNameMatch && fileNameMatch[1]) {
+          fileName = fileNameMatch[1].replace(/['"]/g, '');
+        }
+      }
+      
+      link.setAttribute('download', fileName);
+      document.body.appendChild(link);
+      link.click();
+      
+      // Cleanup
+      setTimeout(() => {
+        link.remove();
+        window.URL.revokeObjectURL(url);
+      }, 100);
+    } catch (requestError) {
+      console.error('Export error:', requestError);
+      setError(getErrorMessage(requestError));
+    } finally {
+      setExportingRun(false);
+    }
   };
 
   useEffect(() => {
@@ -593,6 +663,30 @@ export const SksEngineeringAnalysisPanel: React.FC<SksEngineeringAnalysisPanelPr
               <p className="mt-2 text-[10px] text-slate-500">
                 Initiated by {run.initiatedBy.name} · mode {run.extractionMode}
               </p>
+            )}
+            {run && (
+              <div className="mt-3 space-y-2">
+                <button
+                  onClick={() => exportToExcel('sks')}
+                  disabled={exportingRun}
+                  className="inline-flex w-full items-center justify-center gap-2 rounded-lg border border-cyan-300 bg-cyan-50 px-3 py-2 text-xs font-bold text-cyan-800 hover:bg-cyan-100 disabled:cursor-not-allowed disabled:opacity-50 dark:border-cyan-900 dark:bg-cyan-950/30 dark:text-cyan-300 dark:hover:bg-cyan-950/50"
+                >
+                  {exportingRun ? (
+                    <LoaderCircle className="h-4 w-4 animate-spin" />
+                  ) : (
+                    <Download className="h-4 w-4" />
+                  )}
+                  {exportingRun ? 'Exporting...' : 'Export to Excel (SKS Format)'}
+                </button>
+                <button
+                  onClick={() => exportToExcel('standard')}
+                  disabled={exportingRun}
+                  className="inline-flex w-full items-center justify-center gap-2 rounded-lg border border-slate-300 px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-50 dark:border-slate-700 dark:text-slate-300 dark:hover:bg-slate-800"
+                >
+                  <Download className="h-4 w-4" />
+                  Export to Excel (Standard Format)
+                </button>
+              </div>
             )}
           </div>
 
