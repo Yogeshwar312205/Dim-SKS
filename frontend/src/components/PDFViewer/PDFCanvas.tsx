@@ -8,17 +8,31 @@ interface PDFCanvasProps {
   pdfUrl: string;
   containerWidth?: number;
   containerHeight?: number;
+  currentPage?: number;
+  zoomLevel?: number;
+  fitMode?: 'FIT_PAGE' | 'FIT_WIDTH' | 'CUSTOM';
   onPageRendered?: (dimensions: { width: number; height: number; totalPages: number; scale: number }) => void;
+  useStore?: boolean; // If true, use inspection store; if false, use props
 }
 
 export const PDFCanvas: React.FC<PDFCanvasProps> = ({
   pdfUrl,
   containerWidth = 800,
   containerHeight = 700,
-  onPageRendered
+  currentPage: propCurrentPage = 1,
+  zoomLevel: propZoomLevel = 1.0,
+  fitMode: propFitMode = 'FIT_WIDTH',
+  onPageRendered,
+  useStore = true
 }) => {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
-  const { currentPage, zoomLevel, fitMode } = useInspectionStore();
+  const storeState = useInspectionStore();
+  
+  // Use store values or prop values based on useStore flag
+  const currentPage = useStore ? storeState.currentPage : propCurrentPage;
+  const zoomLevel = useStore ? storeState.zoomLevel : propZoomLevel;
+  const fitMode = useStore ? storeState.fitMode : propFitMode;
+  
   const [pdfDoc, setPdfDoc] = useState<pdfjsLib.PDFDocumentProxy | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
