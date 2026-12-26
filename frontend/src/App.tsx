@@ -17,6 +17,7 @@ import { Users } from './pages/Users';
 import { Settings } from './pages/Settings';
 import { SksWorkspace } from './pages/SksWorkspace';
 import { EngineeringAnalysisDrawingView } from './pages/EngineeringAnalysisDrawingView';
+import { SksEngineeringDrawingWorkspace } from './pages/SksEngineeringDrawingWorkspace';
 
 const ProtectedLayout: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const { isAuthenticated } = useAuthStore();
@@ -61,6 +62,7 @@ export const App: React.FC = () => {
         <Route path="/inspections/:id" element={<ProtectedLayout><InspectionWorkspace /></ProtectedLayout>} />
         <Route path="/sks-workspace" element={<ProtectedLayout><SksWorkspace /></ProtectedLayout>} />
         <Route path="/sks/engineering-analysis/:runId/drawing-view" element={<ProtectedLayout><EngineeringAnalysisDrawingView /></ProtectedLayout>} />
+        <Route path="/sks/engineering-analysis/:runId/interactive-workspace" element={<ProtectedLayout><SksEngineeringDrawingWorkspace /></ProtectedLayout>} />
         <Route path="/reports" element={<ProtectedLayout><Reports /></ProtectedLayout>} />
         <Route path="/users" element={<ProtectedLayout><Users /></ProtectedLayout>} />
         <Route path="/settings" element={<ProtectedLayout><Settings /></ProtectedLayout>} />

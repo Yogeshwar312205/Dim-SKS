@@ -474,7 +474,7 @@ export const SksEngineeringAnalysisPanel: React.FC<SksEngineeringAnalysisPanelPr
       candidatesCount: run.candidates.length
     });
     
-    navigate(`/sks/engineering-analysis/${run.id}/drawing-view`, {
+    navigate(`/sks/engineering-analysis/${run.id}/interactive-workspace`, {
       state: {
         candidates: run.candidates,
         drawingId: session.drawing.id,
