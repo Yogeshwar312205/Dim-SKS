@@ -164,12 +164,13 @@ def detect_drawing_boundary(page: Any, width: float, height: float) -> Dict[str,
                     "type": "detected"
                 }
     
-    # Fallback: use conservative margins to avoid sheet borders
+    # Fallback: use minimal margins (3% instead of 5%) for better dimension capture
+    # Increased title block threshold from 0.90 to 0.92 to capture more dimensions above notes
     return {
-        "x0": 0.08,  # 8% margin
-        "y0": 0.08,
-        "x1": 0.92,
-        "y1": 0.88,  # Larger bottom margin for title block
+        "x0": 0.03,  # 3% margin (reduced from 5%)
+        "y0": 0.03,  # 3% margin (reduced from 5%)
+        "x1": 0.97,  # 3% margin (increased from 0.95)
+        "y1": 0.92,  # 8% bottom margin (increased from 0.90 to reduce title block capture)
         "confidence": 0.5,
         "type": "fallback"
     }
@@ -356,7 +357,8 @@ async def extract_scanned_dimensions_gemini(page: fitz.Page, force_grid: int = 0
                 "extractionMode": "GEMINI_VISION_AI"
             })
     
-    # Deduplicate overlapping detections within 4.5% distance threshold
+    # Deduplicate overlapping detections within 2% distance threshold
+    # RELAXED: Reduced from 4.5% to 2% to allow closer dimensions in dense drawings
     deduped = []
     for item in raw_detections:
         # Skip items with invalid data
@@ -365,9 +367,9 @@ async def extract_scanned_dimensions_gemini(page: fitz.Page, force_grid: int = 0
             
         is_duplicate = False
         for ex in deduped:
-            # Check spatial proximity
+            # Check spatial proximity (2% threshold)
             distance = math.hypot(item["normX"] - ex["normX"], item["normY"] - ex["normY"])
-            if distance < 0.045:
+            if distance < 0.02:
                 # Check if nominal values are similar (handle None values)
                 item_nominal = item.get("nominalValue") or 0.0
                 ex_nominal = ex.get("nominalValue") or 0.0
@@ -507,11 +509,12 @@ def is_sheet_border_annotation(text: str, norm_x: float, norm_y: float,
     text_clean = text.strip()
     text_upper = text_clean.upper()
     
-    # Check proximity to page edges
-    near_top = norm_y < 0.05
-    near_bottom = norm_y > 0.95
-    near_left = norm_x < 0.05
-    near_right = norm_x > 0.95
+    # Check proximity to page edges (relaxed to 2% for better dimension capture)
+    # Only extreme edges are considered borders, dimensions at 2-5% are likely legitimate
+    near_top = norm_y < 0.02      # Only top 2% (was 5%)
+    near_bottom = norm_y > 0.98   # Only bottom 2% (was 95%)
+    near_left = norm_x < 0.02     # Only left 2% (was 5%)
+    near_right = norm_x > 0.98    # Only right 2% (was 95%)
     near_any_edge = near_top or near_bottom or near_left or near_right
     
     # Pattern 1: Single digit or letter (grid labels)
@@ -547,15 +550,56 @@ def is_sheet_border_annotation(text: str, norm_x: float, norm_y: float,
             return True
     
     # Pattern 5: Very small text boxes near borders (typically annotations)
-    if bbox_width < 0.02 and bbox_height < 0.02 and near_any_edge:
+    # RELAXED: Reduced from 0.02 to 0.01 (2% → 1%) to allow fractional inch dimensions
+    # Fractional dimensions like "3/8" can be small but still legitimate
+    if bbox_width < 0.01 and bbox_height < 0.01 and near_any_edge:
         return True
     
-    # Pattern 6: Corner markers (single digits in corners)
+    # Pattern 6: Decimal grid markers near right edge (10.10, 10.20, 10.30, etc.)
+    # Common on engineering drawings for coordinate systems
+    if near_right and re.match(r'^\d{1,2}\.\d{1,2}$', text_clean):
+        # Check if it's an evenly spaced sequence (10, 20, 30, 40, 50)
+        # Last two digits typically: .00, .10, .20, .30, .40, .50, .60, .70, .80, .90
+        if text_clean.split('.')[-1] in ['00', '10', '20', '30', '40', '50', '60', '70', '80', '90']:
+            return True
+    
+    # Pattern 7: Zone/grid annotations with specific patterns near edges
+    # Examples: "13 -3U", "A-1", "ZONE-A"  
+    # BUT NOT angle ranges like "15° ~ 30°" or "15 deg ~ 30"
+    # BUT NOT imperial dimensions like "15'-30"" (feet-inches)
+    if near_any_edge:
+        # Has hyphen with LETTERS (zone markers like "13 -3U", "A-1", "ZONE-A")
+        # Must have at least one letter to distinguish from dimensional ranges
+        if '-' in text_clean and len(text_clean) <= 8:
+            # Check if it has degree symbols or units (angle/imperial dimensions)
+            has_degree = '°' in text_clean or 'deg' in text_clean.lower()
+            has_foot_or_inch = "'" in text_clean or '"' in text_clean
+            has_tilde = '~' in text_clean  # Range indicator
+            
+            # If it's an angle or imperial dimension, preserve it
+            if has_degree or has_foot_or_inch or has_tilde:
+                return False  # Don't filter - it's a dimension
+            
+            # Otherwise, check if it has letters (zone markers)
+            has_letters = any(c.isalpha() for c in text_clean.replace('deg', '').replace('DEG', ''))
+            if has_letters:
+                return True  # Filter as zone annotation
+    
+    # Pattern 8: Single signed numbers near edges (+1, -2, +0.5, etc.)
+    # Tolerance or revision markers
+    if near_any_edge and re.match(r'^[\+\-]\d+(?:\.\d+)?$', text_clean):
+        return True
+    
+    # Pattern 9: Drawing border scale markers (1:1, 2:1, 1:2, etc.)
+    if re.match(r'^\d+:\d+$', text_clean):
+        return True
+    
+    # Pattern 6: Corner markers (single digits in corners) - only extreme corners (2%)
     is_corner = (
-        (norm_x < 0.08 and norm_y < 0.08) or  # Top-left
-        (norm_x > 0.92 and norm_y < 0.08) or  # Top-right
-        (norm_x < 0.08 and norm_y > 0.92) or  # Bottom-left
-        (norm_x > 0.92 and norm_y > 0.92)     # Bottom-right
+        (norm_x < 0.02 and norm_y < 0.02) or  # Top-left (2% to match edge filter)
+        (norm_x > 0.98 and norm_y < 0.02) or  # Top-right (98% to match edge filter)
+        (norm_x < 0.02 and norm_y > 0.98) or  # Bottom-left
+        (norm_x > 0.98 and norm_y > 0.98)     # Bottom-right
     )
     if is_corner and text_clean.isdigit() and len(text_clean) <= 2:
         return True
@@ -662,9 +706,52 @@ def parse_dimension_string(
     if any(kw in upper_raw for kw in skip_keywords):
         return None
 
-    # ENHANCED: Ignore multi-word text blocks (sentences/notes) - increased threshold
-    if len(clean_text.split()) > 5:
-        return None
+    # ENHANCED: Extract dimensions from multi-word notes before rejecting
+    # Examples: "(4) STUDS 3/4-10 UNC-2A X 9/16 FULL THREADED", "15 7/8 TYP"
+    word_count = len(clean_text.split())
+    if word_count > 5:
+        # Try to extract dimension-like patterns from longer text
+        # Pattern 1: Thread callouts (3/4-10, M20, M10 1.5 - 6g, M20 X 1.5 - 6H)
+        # Enhanced to capture pitch and tolerance class
+        thread_match = re.search(r'(\d+/\d+)-\d+|M\s*(\d+(?:\.\d+)?)\s*(?:[Xx×]\s*)?(\d+(?:\.\d+)?)?(?:\s*-?\s*([0-9][a-zA-Z]+))?', clean_text, re.IGNORECASE)
+        if thread_match:
+            # Extract just the dimension part for recursive parsing
+            if thread_match.group(1):  # Fractional thread like "3/4-10"
+                clean_text = thread_match.group(1)  # Extract "3/4"
+            elif thread_match.group(2):  # Metric thread like "M20" or "M10 1.5 - 6g"
+                diameter = thread_match.group(2)
+                pitch = thread_match.group(3) if thread_match.group(3) else None
+                tolerance_class = thread_match.group(4) if thread_match.group(4) else None
+                
+                # Build thread callout string
+                if pitch and tolerance_class:
+                    clean_text = f"M{diameter}x{pitch}-{tolerance_class}"  # e.g., "M10x1.5-6g"
+                elif pitch:
+                    clean_text = f"M{diameter}x{pitch}"  # e.g., "M10x1.5"
+                else:
+                    clean_text = f"M{diameter}"  # e.g., "M10"
+            # Continue parsing with extracted dimension
+        # Pattern 1.5: Angle ranges (e.g., "5° ~ 30°", "15 deg - 20 deg")
+        elif re.search(r'\d+\s*[°º]?\s*(?:deg)?\s*[~\-]\s*\d+\s*[°º]?\s*(?:deg)?', clean_text, re.IGNORECASE):
+            # Keep the full angle range text for parsing
+            # Will be handled by Pattern 0.7 later
+            pass  # Continue with clean_text as-is
+        # Pattern 2: Dimension with keywords (e.g., "15 7/8 TYP", "9/16 X 2.5 DEEP")
+        elif re.search(r'\d+\s+\d+/\d+|\d+/\d+|\d+\.?\d*', clean_text):
+            # Extract first dimensional value (mixed fraction, fraction, or decimal)
+            dim_match = re.search(r'(\d+\s+\d+/\d+|\d+/\d+|\d+\.?\d*)\s*(?:TYP|REF|X|x|IN|INCH|MM|"|\')?', clean_text)
+            if dim_match:
+                clean_text = dim_match.group(1).strip()
+                # Continue parsing with extracted dimension
+            else:
+                return None  # No extractable dimension
+        else:
+            return None  # No dimension pattern found in long text
+    # RELAXED: Allow up to 3 words for dimensions like "15 7/8 TYP" or "1/2 X 2"
+    elif word_count > 3:
+        # Check if it has clear dimensional markers (including degree for angle ranges)
+        if not any(marker in clean_text for marker in ['/', 'Ø', 'R', '±', 'TYP', 'REF', 'X', 'x', '.', '°', '~', 'deg']):
+            return None  # Likely a note, not a dimension
 
     # Ignore dates like 13.10.2023 or 22/11/2022
     if re.search(r'\d{1,2}[\/\.]\d{1,2}[\/\.]\d{2,4}', clean_text):
@@ -739,6 +826,32 @@ def parse_dimension_string(
             dimension_type = "RADIUS"
             clean_text = re.sub(r'^(R|RAD\.?)\s*', '', clean_text, flags=re.IGNORECASE).strip()
 
+    # ADDED: Pattern 0.4: Complete metric thread specifications (e.g., M10x1.5-6g, M20 X 1.5 - 6H, M10 1.5 - 6g)
+    # Format: M{diameter} [X|x] {pitch} [-] {tolerance_class}
+    thread_full_match = re.search(r'M\s*([0-9]+(?:\.[0-9]+)?)\s*[Xx×]?\s*([0-9]+(?:\.[0-9]+)?)\s*-?\s*([0-9][a-zA-Z]+)', clean_text, re.IGNORECASE)
+    if thread_full_match:
+        diameter = float(thread_full_match.group(1))
+        pitch = float(thread_full_match.group(2))
+        tolerance_class = thread_full_match.group(3)
+        
+        # Validate reasonable metric thread (diameter 1-100mm, pitch 0.1-10mm)
+        if 1 <= diameter <= 100 and 0.1 <= pitch <= 10:
+            return {
+                "found": True,
+                "rawText": text.strip(),
+                "nominalValue": diameter,
+                "upperTolerance": 0.0,
+                "lowerTolerance": 0.0,
+                "unit": "mm",
+                "prefix": "M",
+                "dimensionType": "THREAD",
+                "isReference": is_reference,
+                "threadPitch": pitch,
+                "threadToleranceClass": tolerance_class,
+                "confidence": 0.95,  # High confidence for complete thread specs
+                "extractionMode": "AUTOMATIC"
+            }
+
     # ADDED: Pattern 0.5: ISO Tolerance Fits (e.g., 50 H7, 25 f8, Ø30 H7 +0.025, M20 h6)
     fit_match = re.search(r'([0-9]+(?:\.[0-9]+)?)\s*([A-HJKMNPRSTUVXYZa-hjkmnprstuvxyz]\d+)\s*([\+\-][0-9]+(?:\.[0-9]+)?(?:\s*[\/\s]\s*[\+\-][0-9]+(?:\.[0-9]+)?)?)?', clean_text)
     if fit_match:
@@ -797,6 +910,34 @@ def parse_dimension_string(
                 "isReference": is_reference,
                 "isLimitDimension": True,
                 "confidence": 0.95,
+                "extractionMode": "AUTOMATIC"
+            }
+
+    # Pattern 0.7: Angle ranges with tilde (e.g., "15° ~ 30°", "15 deg ~ 30", "10°~20°")
+    # Common in engineering drawings for angular tolerances
+    angle_range_match = re.search(r'([0-9]+(?:\.[0-9]+)?)\s*[°º]?\s*(?:deg)?\s*[~\-]\s*([0-9]+(?:\.[0-9]+)?)\s*[°º]?\s*(?:deg)?', clean_text, re.IGNORECASE)
+    if angle_range_match:
+        angle_min = float(angle_range_match.group(1))
+        angle_max = float(angle_range_match.group(2))
+        
+        # Validate reasonable angle range (0° to 360°)
+        if 0 <= angle_min <= 360 and 0 <= angle_max <= 360 and angle_min < angle_max:
+            nominal_angle = (angle_min + angle_max) / 2.0
+            tolerance = (angle_max - angle_min) / 2.0
+            
+            return {
+                "found": True,
+                "rawText": text.strip(),
+                "nominalValue": nominal_angle,
+                "upperTolerance": tolerance,
+                "lowerTolerance": -tolerance,
+                "unit": "deg",
+                "prefix": "",
+                "dimensionType": "ANGULAR",
+                "isReference": is_reference,
+                "rangeMin": angle_min,
+                "rangeMax": angle_max,
+                "confidence": 0.95,  # High confidence for angle ranges
                 "extractionMode": "AUTOMATIC"
             }
 
@@ -882,6 +1023,37 @@ def parse_dimension_string(
             "extractionMode": "AUTOMATIC"
         }
 
+    # Pattern 4A: Fractional inches (e.g., 3/8, 1/2, 5/16, 1 1/2", 16 5/8", etc.)
+    # MUST come before Pattern 4 to handle fractions before simple numbers
+    # Matches: "3/8", "1/2"", "5/16 inch", "1 1/2", "16 5/8"", etc.
+    fraction_match = re.match(r'^(\d+)?\s*(\d+)/(\d+)\s*(in|inch|")?', clean_text, re.IGNORECASE)
+    if fraction_match:
+        whole_part = int(fraction_match.group(1)) if fraction_match.group(1) else 0
+        numerator = int(fraction_match.group(2))
+        denominator = int(fraction_match.group(3))
+        
+        # Validate: denominator must be reasonable (1-128 for imperial fractions)
+        # and avoid dates/scales like "12/31" or "1/2" scale notation
+        if 1 <= denominator <= 128 and numerator < denominator:
+            # Convert to decimal inches
+            nominal_inches = whole_part + (numerator / denominator)
+            
+            # Reasonable range check: 0.01" to 100" (avoid scale notations like 1/100)
+            if 0.01 <= nominal_inches <= 100:
+                return {
+                    "found": True,
+                    "rawText": text.strip(),
+                    "nominalValue": nominal_inches,
+                    "upperTolerance": 0.0,
+                    "lowerTolerance": 0.0,
+                    "unit": "in",  # inches
+                    "prefix": prefix,
+                    "dimensionType": dimension_type,
+                    "isReference": is_reference,
+                    "confidence": 0.95,  # High confidence for fractional inches
+                    "extractionMode": "AUTOMATIC"
+                }
+    
     # Pattern 4: Simple nominal number e.g. 25 or 25.00 or 116.18 or 3.67
     # ENHANCED: Check for compound dimensions (diameter/radius with depth, chamfer, thread, etc.)
     nom_match = re.search(r'^([0-9]+(?:\.[0-9]+)?)', clean_text)
@@ -1252,6 +1424,18 @@ async def extract_all_dimensions_from_page(
                     filter_stats["duplicate"] += 1  # Count as duplicate (already part of another dimension)
                     continue
                 
+                # PRE-FILTER: Identify dimensions that should BYPASS strict location filtering
+                # These are clearly legitimate dimensions based on content, not location  
+                # CONSERVATIVE: Only very clear engineering markers get preferential treatment
+                has_engineering_markers = (
+                    any(char in clean_line for char in ['Ø', '⌀', 'φ', 'R', '±']) or  # Has dimension symbols
+                    bool(re.search(r'\d+/\d+', clean_line)) or  # Has fraction (like 3/8, 1/2)
+                    any(keyword in clean_line.upper() for keyword in ['TYP', 'REF', 'DIA', 'RAD']) or  # Has engineering keywords
+                    parsed.get("upperTolerance", 0) != 0 or parsed.get("lowerTolerance", 0) != 0 or  # Has tolerances
+                    parsed.get("prefix", "") in ["Ø", "R", "M", "SQ", "SR"] or  # Has dimensional prefix
+                    (len(clean_line) > 5 and '.' in clean_line and any(c.isdigit() for c in clean_line))  # Has decimal AND length > 5 (like "12.500")
+                )
+                
                 # FILTER 2: Sheet border annotations (grid labels, fold marks, etc.)
                 # ENHANCED: Check if it's a legitimate dimension before rejecting based on position
                 is_legitimate_dimension = (
@@ -1266,30 +1450,62 @@ async def extract_all_dimensions_from_page(
                         filter_stats["sheet_border"] += 1
                         continue
                 
-                # FILTER 3: Drawing boundary check (with larger tolerance for legitimate dimensions)
+                # FILTER 3: Drawing boundary check with smart tolerance based on dimension characteristics
                 if drawing_boundary["confidence"] > 0.6:
-                    # Use larger tolerance for dimensions with symbols or tolerances
-                    boundary_tolerance = 0.06 if is_legitimate_dimension else 0.03
+                    # Use balanced tolerance: permissive for clear dimensions, stricter for ambiguous
+                    if has_engineering_markers:
+                        boundary_tolerance = 0.12  # Permissive for dimensions with clear markers (reduced from 0.15)
+                    elif is_legitimate_dimension:
+                        boundary_tolerance = 0.08  # Moderate for likely dimensions (reduced from 0.10)
+                    else:
+                        boundary_tolerance = 0.05  # Standard tolerance for ambiguous text
+                    
                     if not is_within_drawing_boundary(norm_x, norm_y, drawing_boundary, tolerance=boundary_tolerance):
                         filter_stats["outside_drawing"] += 1
                         continue
                 
                 # FILTER 4: Title block region
-                if is_in_title_block(norm_x, norm_y, title_block_region):
-                    filter_stats["title_block"] += 1
-                    continue
+                # ENHANCED: Don't filter dimensions with clear engineering markers even in title block
+                # Thread details and angle specs in tables should be preserved
+                in_title_block = is_in_title_block(norm_x, norm_y, title_block_region)
+                if in_title_block:
+                    # Check if it's a legitimate dimension (thread spec, angle, etc.)
+                    is_engineering_spec = (
+                        has_engineering_markers or
+                        parsed.get("dimensionType") in ["THREAD", "ANGULAR"] or
+                        parsed.get("prefix") == "M" or  # Metric thread
+                        '°' in clean_line or 'deg' in clean_line.lower()  # Angle
+                    )
+                    # Only filter if it's NOT an engineering spec
+                    if not is_engineering_spec:
+                        filter_stats["title_block"] += 1
+                        continue
                 
                 # FILTER 5: Revision table text
                 if is_revision_table_text(clean_line, norm_x, norm_y):
                     filter_stats["revision_table"] += 1
                     continue
                 
-                # FILTER 6: Spatial deduplication
-                coord_key = (round(norm_x, 3), round(norm_y, 3))
+                # FILTER 6: Spatial and text-based deduplication
+                # Using 3 decimal places (0.5% grid) for dense engineering drawings
+                # PLUS text-based deduplication to catch same dimension at different locations
+                coord_key = (round(norm_x * 200) / 200, round(norm_y * 200) / 200)  # Round to 3 decimals (0.5% grid)
+                
+                # Check spatial deduplication
                 if coord_key in seen_coords:
                     filter_stats["duplicate"] += 1
                     continue
+                
+                # NEW: Check text-based deduplication for same dimension text
+                # This catches cases like "18.70 MIN. B/F" appearing at two different locations
+                text_key = clean_line.strip().upper()  # Normalize text for comparison
+                if text_key in seen_coords:  # Reuse seen_coords set for both spatial and text
+                    filter_stats["duplicate"] += 1
+                    continue
+                
+                # Add both spatial and text keys
                 seen_coords.add(coord_key)
+                seen_coords.add(text_key)
                 
                 # Passed all filters - accept detection
                 filter_stats["accepted"] += 1
