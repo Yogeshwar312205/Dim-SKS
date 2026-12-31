@@ -7,7 +7,8 @@
 
 import React, { useEffect, useRef, useState } from 'react';
 import { useParams, useNavigate, useLocation } from 'react-router-dom';
-import { ArrowLeft, ZoomIn, ZoomOut, Maximize2 } from 'lucide-react';
+import { ArrowLeft, ZoomIn, ZoomOut, Maximize2, Check, X } from 'lucide-react';
+import api from '../services/api';
 import { PDFCanvas } from '../components/PDFViewer/PDFCanvas';
 import { InteractiveCanvasOverlay } from '../components/Canvas/InteractiveCanvasOverlay';
 import {
@@ -37,6 +38,9 @@ export const SksEngineeringDrawingWorkspace: React.FC = () => {
   const [selectedAnnotationId, setSelectedAnnotationId] = useState<string | null>(
     state?.focusedCandidateId || null
   );
+  const [reviewingAnnotationId, setReviewingAnnotationId] = useState<string | null>(null);
+  const [correctingAnnotationId, setCorrectingAnnotationId] = useState<string | null>(null);
+  const [reviewError, setReviewError] = useState<string | null>(null);
   const [zoomLevel, setZoomLevel] = useState(1.0);
   const [drawingUrl, setDrawingUrl] = useState<string>('');
   const [loading, setLoading] = useState(true);
@@ -137,6 +141,37 @@ export const SksEngineeringDrawingWorkspace: React.FC = () => {
     setSelectedAnnotationId(candidateId);
   };
 
+  const handleReview = async (candidateId: string, decision: 'ACCEPT' | 'CORRECT' | 'REJECT') => {
+    setReviewingAnnotationId(candidateId);
+    setReviewError(null);
+    
+    try {
+      await api.post(
+        `/sks/workspaces/analysis-candidates/${encodeURIComponent(candidateId)}/reviews`,
+        { decision, comment: null }
+      );
+      
+      // Update local annotation status
+      setAnnotations((prev) =>
+        prev.map((ann) =>
+          ann.id === candidateId 
+            ? { ...ann, reviewDecision: decision }
+            : ann
+        )
+      );
+      
+      // Close correction form if open
+      if (decision === 'CORRECT') {
+        setCorrectingAnnotationId(null);
+      }
+    } catch (err: any) {
+      console.error('Failed to review candidate:', err);
+      setReviewError(err?.response?.data?.error || 'Failed to submit review');
+    } finally {
+      setReviewingAnnotationId(null);
+    }
+  };
+
   // Loading state
   if (loading) {
     return (
@@ -230,25 +265,37 @@ export const SksEngineeringDrawingWorkspace: React.FC = () => {
           <h2 className="mb-3 text-sm font-bold uppercase tracking-wider text-slate-700 dark:text-slate-300">
             Characteristics ({annotations.length})
           </h2>
+          
+          {/* Review Error Message */}
+          {reviewError && (
+            <div className="mb-3 rounded-lg border border-rose-200 bg-rose-50 p-2 text-xs text-rose-800 dark:border-rose-900 dark:bg-rose-950/40 dark:text-rose-200">
+              {reviewError}
+            </div>
+          )}
+          
           <div className="space-y-2">
             {annotations.map((annotation) => {
               const isFocused = selectedAnnotationId === annotation.id;
+              const isReviewing = reviewingAnnotationId === annotation.id;
               const colors = getAnnotationColors(annotation.reviewDecision);
               const statusColor = colors.border;
 
               return (
-                <button
+                <div
                   key={annotation.id}
                   id={`candidate-${annotation.id}`}
-                  onClick={() => handleCandidateClick(annotation.id)}
-                  className={`w-full rounded-lg border p-3 text-left transition-all ${
+                  className={`rounded-lg border p-3 transition-all ${
                     isFocused
                       ? 'border-cyan-500 bg-cyan-50 ring-2 ring-cyan-500 dark:bg-cyan-950/30'
-                      : 'border-slate-200 hover:border-slate-300 dark:border-slate-800 dark:hover:border-slate-700'
+                      : 'border-slate-200 dark:border-slate-800'
                   }`}
                 >
+                  {/* Header with number and status */}
                   <div className="flex items-start justify-between gap-2">
-                    <div className="flex-1">
+                    <button
+                      onClick={() => handleCandidateClick(annotation.id)}
+                      className="flex-1 text-left"
+                    >
                       <div className="flex items-center gap-2">
                         <span
                           className="flex h-6 w-6 items-center justify-center rounded-full text-xs font-bold text-white"
@@ -275,9 +322,77 @@ export const SksEngineeringDrawingWorkspace: React.FC = () => {
                       <p className="mt-1 text-xs text-slate-500">
                         Page {annotation.pageNumber} · {annotation.viewReference || 'Unknown view'}
                       </p>
-                    </div>
+                    </button>
                   </div>
-                </button>
+
+                  {/* Review Actions */}
+                  <div className="mt-3 border-t border-slate-100 pt-3 dark:border-slate-800">
+                    {/* Quick Actions */}
+                    {correctingAnnotationId !== annotation.id ? (
+                      <div className="flex gap-2">
+                        <button
+                          onClick={() => handleReview(annotation.id, 'ACCEPT')}
+                          disabled={isReviewing || annotation.reviewDecision === 'ACCEPT'}
+                          className="flex flex-1 items-center justify-center gap-1.5 rounded-lg border border-emerald-300 bg-emerald-50 px-2 py-1.5 text-xs font-bold text-emerald-800 transition-colors hover:bg-emerald-100 disabled:opacity-50 disabled:cursor-not-allowed dark:border-emerald-900 dark:bg-emerald-950/30 dark:text-emerald-300"
+                          title="Accept this dimension as correct"
+                        >
+                          <Check className="h-3.5 w-3.5" />
+                          Accept
+                        </button>
+                        
+                        <button
+                          onClick={() => setCorrectingAnnotationId(annotation.id)}
+                          disabled={isReviewing}
+                          className="flex flex-1 items-center justify-center gap-1.5 rounded-lg border border-amber-300 bg-amber-50 px-2 py-1.5 text-xs font-bold text-amber-800 transition-colors hover:bg-amber-100 disabled:opacity-50 disabled:cursor-not-allowed dark:border-amber-900 dark:bg-amber-950/30 dark:text-amber-300"
+                          title="Correct this dimension"
+                        >
+                          Correct
+                        </button>
+                        
+                        <button
+                          onClick={() => handleReview(annotation.id, 'REJECT')}
+                          disabled={isReviewing || annotation.reviewDecision === 'REJECT'}
+                          className="flex flex-1 items-center justify-center gap-1.5 rounded-lg border border-rose-300 bg-rose-50 px-2 py-1.5 text-xs font-bold text-rose-800 transition-colors hover:bg-rose-100 disabled:opacity-50 disabled:cursor-not-allowed dark:border-rose-900 dark:bg-rose-950/30 dark:text-rose-300"
+                          title="Reject this dimension as incorrect"
+                        >
+                          <X className="h-3.5 w-3.5" />
+                          Reject
+                        </button>
+                      </div>
+                    ) : (
+                      /* Correction Note */
+                      <div className="rounded-lg bg-amber-50 p-2 dark:bg-amber-950/20">
+                        <p className="text-xs text-amber-800 dark:text-amber-300">
+                          For detailed corrections, please use the main Engineering Analysis panel.
+                        </p>
+                        <div className="mt-2 flex gap-2">
+                          <button
+                            onClick={() => handleReview(annotation.id, 'CORRECT')}
+                            disabled={isReviewing}
+                            className="flex flex-1 items-center justify-center gap-1.5 rounded-lg border border-amber-600 bg-amber-100 px-2 py-1.5 text-xs font-bold text-amber-900 transition-colors hover:bg-amber-200 disabled:opacity-50 dark:border-amber-700 dark:bg-amber-900/30 dark:text-amber-200"
+                          >
+                            <Check className="h-3.5 w-3.5" />
+                            Mark for Correction
+                          </button>
+                          <button
+                            onClick={() => setCorrectingAnnotationId(null)}
+                            className="rounded-lg border border-slate-300 px-2 py-1.5 text-xs font-semibold text-slate-700 transition-colors hover:bg-slate-100 dark:border-slate-700 dark:text-slate-300 dark:hover:bg-slate-800"
+                          >
+                            Cancel
+                          </button>
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                  
+                  {/* Loading indicator */}
+                  {isReviewing && (
+                    <div className="mt-2 flex items-center justify-center gap-2 text-xs text-slate-500">
+                      <div className="h-3 w-3 animate-spin rounded-full border-2 border-cyan-600 border-t-transparent"></div>
+                      <span>Submitting...</span>
+                    </div>
+                  )}
+                </div>
               );
             })}
           </div>
