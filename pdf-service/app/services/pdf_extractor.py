@@ -199,12 +199,21 @@ async def call_gemini_vision_tile(tile_pil: Image.Image, tile_id: int) -> List[D
         return []
     
     prompt = """
-    Extract ALL dimensional callouts, tolerances, radii, and diameters from this engineering drawing tile.
+    Extract ALL dimensional callouts, tolerances, radii, diameters, and thread specifications from this engineering drawing tile.
+    
+    IMPORTANT RULES:
+    1. Extract ONLY dimensions that are directly on the drawing (leader lines, dimension lines, callouts)
+    2. SKIP dimensions from tables, charts, or revision blocks
+    3. Include angle ranges (e.g., "15°~30°", "15° to 30°")
+    4. Include complete thread specifications (e.g., "M10 × 1.5 – 6g", "M20x1.5-6H")
+    5. Include chamfer angles (e.g., "~45°", "45° approx")
+    6. For thread tables: ONLY extract if the thread spec appears as a callout on the drawing itself
+    
     Return strictly JSON matching this schema:
     {
       "dimensions": [
         {
-          "dimensionText": "exact text e.g. ∅ 50.0 ± 0.1",
+          "dimensionText": "exact text e.g. ∅ 50.0 ± 0.1 or M10×1.5-6g or 15°~30°",
           "nominalValue": 50.0,
           "upperTolerance": 0.1,
           "lowerTolerance": -0.1,
@@ -357,8 +366,9 @@ async def extract_scanned_dimensions_gemini(page: fitz.Page, force_grid: int = 0
                 "extractionMode": "GEMINI_VISION_AI"
             })
     
-    # Deduplicate overlapping detections within 2% distance threshold
-    # RELAXED: Reduced from 4.5% to 2% to allow closer dimensions in dense drawings
+    # Deduplicate overlapping detections within 3% distance threshold
+    # IMPROVED: Increased from 2% to 3% to catch near-duplicates like "18.70 MIN. B/F" appearing twice
+    # Also check text similarity to catch same dimensions in slightly different locations
     deduped = []
     for item in raw_detections:
         # Skip items with invalid data
@@ -367,14 +377,21 @@ async def extract_scanned_dimensions_gemini(page: fitz.Page, force_grid: int = 0
             
         is_duplicate = False
         for ex in deduped:
-            # Check spatial proximity (2% threshold)
+            # Check spatial proximity (3% threshold)
             distance = math.hypot(item["normX"] - ex["normX"], item["normY"] - ex["normY"])
-            if distance < 0.02:
+            
+            # Check if it's the same dimension text (normalized comparison)
+            item_text = str(item.get("rawText", "")).upper().strip().replace(" ", "")
+            ex_text = str(ex.get("rawText", "")).upper().strip().replace(" ", "")
+            same_text = (item_text == ex_text) if item_text and ex_text else False
+            
+            if distance < 0.03:  # Increased from 0.02 to 0.03
                 # Check if nominal values are similar (handle None values)
                 item_nominal = item.get("nominalValue") or 0.0
                 ex_nominal = ex.get("nominalValue") or 0.0
-                if abs(item_nominal - ex_nominal) < 0.05:
+                if abs(item_nominal - ex_nominal) < 0.05 or same_text:
                     is_duplicate = True
+                    print(f"🔍 [Dedup] Skipping duplicate: '{item.get('rawText')}' at distance {distance:.4f}")
                     break
         
         if not is_duplicate:
@@ -643,6 +660,40 @@ def is_revision_table_text(text: str, norm_x: float, norm_y: float) -> bool:
     
     # Single revision letters/numbers in revision area
     if len(text.strip()) <= 2 and in_rev_area:
+        return True
+    
+    return False
+
+
+def is_thread_table_value(text: str, norm_x: float, norm_y: float) -> bool:
+    """
+    Detect thread table values that shouldn't be extracted as individual dimensions.
+    Thread tables typically contain MAX/MIN values and thread specifications in a tabular format.
+    Located usually in lower-right or upper-right corners near title blocks.
+    """
+    text_clean = text.strip()
+    text_upper = text_clean.upper()
+    
+    # Check if in typical table location (right side of drawing)
+    in_table_area = norm_x > 0.75
+    
+    if not in_table_area:
+        return False
+    
+    # Thread table keywords
+    thread_keywords = ["MAJOR", "MINOR", "PITCH", "DIA", "DIAMETER", "MAX", "MIN", "TAYLOR"]
+    
+    # Check if it's just a plain number (likely from table) in table area
+    # Thread table values are typically: "10.000", "9.732", "9.026", "8.862", "0.188"
+    is_plain_number = bool(re.match(r'^\d+\.\d{3,}$', text_clean))  # 3+ decimal places suggest table value
+    
+    # Check if it's a thread specification number without context
+    # (e.g., just "1.5" or "10" without "M10" prefix, in table area)
+    is_isolated_thread_value = bool(re.match(r'^\d+(?:\.\d+)?$', text_clean)) and len(text_clean) <=  6
+    
+    # If it's in table area and matches table value pattern, likely from thread table
+    if in_table_area and (is_plain_number or is_isolated_thread_value):
+        print(f"🚫 [Filter] Skipping thread table value: '{text_clean}' at ({norm_x:.3f}, {norm_y:.3f})")
         return True
     
     return False
@@ -1486,6 +1537,10 @@ async def extract_all_dimensions_from_page(
                     filter_stats["revision_table"] += 1
                     continue
                 
+                if is_thread_table_value(clean_line, norm_x, norm_y):
+                    filter_stats["thread_table"] = filter_stats.get("thread_table", 0) + 1
+                    continue
+                
                 # FILTER 6: Spatial and text-based deduplication
                 # Using 3 decimal places (0.5% grid) for dense engineering drawings
                 # PLUS text-based deduplication to catch same dimension at different locations
@@ -1618,6 +1673,11 @@ async def extract_all_dimensions_from_page(
                         ):
                             filter_stats["revision_table"] += 1
                             continue
+                        if is_thread_table_value(
+                            item["rawText"], item["normX"], item["normY"]
+                        ):
+                            filter_stats["thread_table"] = filter_stats.get("thread_table", 0) + 1
+                            continue
                         filter_stats["accepted"] += 1
                         item.update(
                             {
@@ -1698,6 +1758,7 @@ async def extract_all_dimensions_from_page(
         # Log filtering and fusion statistics
         total_filtered = (filter_stats["sheet_border"] + filter_stats["outside_drawing"] + 
                          filter_stats["title_block"] + filter_stats["revision_table"] + 
+                         filter_stats.get("thread_table", 0) +
                          filter_stats["duplicate"] + filter_stats["out_of_bounds"])
         
         print(f"\nPage {page_number} Extraction Summary:")
@@ -1709,6 +1770,7 @@ async def extract_all_dimensions_from_page(
             print(f"    - Outside drawing: {filter_stats['outside_drawing']}")
             print(f"    - Title block: {filter_stats['title_block']}")
             print(f"    - Revision table: {filter_stats['revision_table']}")
+            print(f"    - Thread table: {filter_stats.get('thread_table', 0)}")
             print(f"    - Duplicates: {filter_stats['duplicate']}")
             print(f"    - Out of bounds: {filter_stats['out_of_bounds']}")
         
