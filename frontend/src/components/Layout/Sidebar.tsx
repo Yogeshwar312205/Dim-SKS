@@ -29,7 +29,7 @@ export const Sidebar: React.FC = () => {
     { label: 'Dashboard', path: '/dashboard', icon: LayoutDashboard },
     { label: 'Drawings', path: '/drawings', icon: FileCode },
     { label: 'Inspections', path: '/inspections', icon: CheckSquare },
-    { label: 'SKS Inspection', path: '/sks', icon: ClipboardCheck },
+    { label: 'SKS Inspection', path: '/sks-inspection', icon: ClipboardCheck },
     { label: 'Reports', path: '/reports', icon: BarChart3 },
     { label: 'Users', path: '/users', icon: Users },
     { label: 'Settings', path: '/settings', icon: Settings },
