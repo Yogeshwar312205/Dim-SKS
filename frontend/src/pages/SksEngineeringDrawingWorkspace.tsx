@@ -7,7 +7,7 @@
 
 import React, { useEffect, useRef, useState } from 'react';
 import { useParams, useNavigate, useLocation } from 'react-router-dom';
-import { ArrowLeft, ZoomIn, ZoomOut, Maximize2, Check, X } from 'lucide-react';
+import { ArrowLeft, ZoomIn, ZoomOut, Maximize2, Check, X, MousePointer, CircleDot, Move, Trash2 } from 'lucide-react';
 import api from '../services/api';
 import { PDFCanvas } from '../components/PDFViewer/PDFCanvas';
 import { InteractiveCanvasOverlay } from '../components/Canvas/InteractiveCanvasOverlay';
@@ -38,9 +38,11 @@ export const SksEngineeringDrawingWorkspace: React.FC = () => {
   const [selectedAnnotationId, setSelectedAnnotationId] = useState<string | null>(
     state?.focusedCandidateId || null
   );
+  const [activeTool, setActiveTool] = useState<'SELECT' | 'ANNOTATION' | 'PAN'>('SELECT');
   const [reviewingAnnotationId, setReviewingAnnotationId] = useState<string | null>(null);
   const [correctingAnnotationId, setCorrectingAnnotationId] = useState<string | null>(null);
   const [reviewError, setReviewError] = useState<string | null>(null);
+  const [isCreatingAnnotation, setIsCreatingAnnotation] = useState(false);
   const [zoomLevel, setZoomLevel] = useState(1.0);
   const [drawingUrl, setDrawingUrl] = useState<string>('');
   const [loading, setLoading] = useState(true);
@@ -48,6 +50,10 @@ export const SksEngineeringDrawingWorkspace: React.FC = () => {
   const [pdfDimensions, setPdfDimensions] = useState({ width: 0, height: 0, scale: 1 });
   const [showConfidence, setShowConfidence] = useState(true);
   const [showDebugOverlay, setShowDebugOverlay] = useState(false);
+  
+  // Pan state
+  const [isPanning, setIsPanning] = useState(false);
+  const [panStart, setPanStart] = useState({ x: 0, y: 0, scrollLeft: 0, scrollTop: 0 });
   
   const containerRef = useRef<HTMLDivElement>(null);
 
@@ -86,12 +92,15 @@ export const SksEngineeringDrawingWorkspace: React.FC = () => {
 
       if (e.key === 'Escape') {
         setSelectedAnnotationId(null);
+      } else if ((e.key === 'Delete' || e.key === 'Backspace') && selectedAnnotationId) {
+        e.preventDefault();
+        handleDeleteAnnotation();
       }
     };
 
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, []);
+  }, [selectedAnnotationId]);
 
   // Handlers
   const handleBack = () => {
@@ -120,16 +129,31 @@ export const SksEngineeringDrawingWorkspace: React.FC = () => {
     }
   };
 
-  const handleAnnotationMove = (annotationId: string, normX: number, normY: number) => {
-    // Update annotation position locally
+  const handleAnnotationMove = async (annotationId: string, normX: number, normY: number) => {
+    // Update annotation position locally (optimistic update)
     setAnnotations((prev) =>
       prev.map((ann) =>
         ann.id === annotationId ? { ...ann, normX, normY } : ann
       )
     );
 
-    // TODO: Sync to backend in Phase 5
-    console.log(`Annotation ${annotationId} moved to (${normX}, ${normY})`);
+    // Persist to backend
+    try {
+      const annotation = annotations.find(a => a.id === annotationId);
+      await api.patch(
+        `/sks/workspaces/analysis-candidates/${encodeURIComponent(annotationId)}/position`,
+        {
+          normX,
+          normY,
+          leaderX: annotation?.leaderStartX,
+          leaderY: annotation?.leaderStartY
+        }
+      );
+      console.log(`Annotation ${annotationId} position saved to database`);
+    } catch (err: any) {
+      console.error('Failed to save annotation position:', err);
+      // Optionally revert the change or show error to user
+    }
   };
 
   const handlePdfRendered = (dimensions: { width: number; height: number; totalPages: number; scale: number }) => {
@@ -141,6 +165,43 @@ export const SksEngineeringDrawingWorkspace: React.FC = () => {
     setSelectedAnnotationId(candidateId);
   };
 
+  const handleMouseDownPan = (e: React.MouseEvent) => {
+    if (activeTool !== 'PAN' || !containerRef.current) return;
+    
+    setIsPanning(true);
+    setPanStart({
+      x: e.clientX,
+      y: e.clientY,
+      scrollLeft: containerRef.current.scrollLeft,
+      scrollTop: containerRef.current.scrollTop
+    });
+  };
+
+  // Window-level pan handler
+  useEffect(() => {
+    if (!isPanning) return;
+
+    const handleWindowMouseMove = (e: MouseEvent) => {
+      if (!containerRef.current) return;
+      const dx = e.clientX - panStart.x;
+      const dy = e.clientY - panStart.y;
+      containerRef.current.scrollLeft = panStart.scrollLeft - dx;
+      containerRef.current.scrollTop = panStart.scrollTop - dy;
+    };
+
+    const handleWindowMouseUp = () => {
+      setIsPanning(false);
+    };
+
+    window.addEventListener('mousemove', handleWindowMouseMove);
+    window.addEventListener('mouseup', handleWindowMouseUp);
+    
+    return () => {
+      window.removeEventListener('mousemove', handleWindowMouseMove);
+      window.removeEventListener('mouseup', handleWindowMouseUp);
+    };
+  }, [isPanning, panStart]);
+
   const handleReview = async (candidateId: string, decision: 'ACCEPT' | 'CORRECT' | 'REJECT') => {
     setReviewingAnnotationId(candidateId);
     setReviewError(null);
@@ -151,14 +212,18 @@ export const SksEngineeringDrawingWorkspace: React.FC = () => {
         { decision, comment: null }
       );
       
-      // Update local annotation status
-      setAnnotations((prev) =>
-        prev.map((ann) =>
-          ann.id === candidateId 
-            ? { ...ann, reviewDecision: decision }
-            : ann
-        )
-      );
+      // After successful review, reload the analysis run to get updated corrections
+      if (runId) {
+        const response = await api.get(`/sks/workspaces/analysis-runs/${runId}`);
+        const run = response.data.run;
+        
+        if (run?.candidates) {
+          const updatedAnnotations = run.candidates.map((candidate: any, index: number) =>
+            candidateToAnnotation(candidate, index + 1)
+          );
+          setAnnotations(updatedAnnotations);
+        }
+      }
       
       // Close correction form if open
       if (decision === 'CORRECT') {
@@ -170,6 +235,143 @@ export const SksEngineeringDrawingWorkspace: React.FC = () => {
     } finally {
       setReviewingAnnotationId(null);
     }
+  };
+
+  const handleDeleteAnnotation = async () => {
+    if (!selectedAnnotationId) return;
+    
+    // Confirm deletion
+    const annotation = annotations.find(a => a.id === selectedAnnotationId);
+    if (!annotation) return;
+    
+    const confirmDelete = window.confirm(
+      `Delete annotation #${annotation.index}?\n\n"${annotation.originalText}"\n\nThis will remove it from the analysis.`
+    );
+    
+    if (!confirmDelete) return;
+    
+    try {
+      // Call backend API to soft delete
+      await api.delete(`/sks/workspaces/analysis-candidates/${encodeURIComponent(selectedAnnotationId)}`);
+      
+      // Remove from local state after successful deletion
+      setAnnotations((prev) => prev.filter(ann => ann.id !== selectedAnnotationId));
+      setSelectedAnnotationId(null);
+      
+      console.log(`Annotation ${selectedAnnotationId} deleted successfully`);
+    } catch (err: any) {
+      console.error('Failed to delete annotation:', err);
+      alert('Failed to delete annotation: ' + (err?.response?.data?.error || err.message));
+    }
+  };
+
+  const handleCanvasClick = async (normX: number, normY: number) => {
+    if (activeTool !== 'ANNOTATION' || isCreatingAnnotation) return;
+    
+    setIsCreatingAnnotation(true);
+    
+    try {
+      // Find collision-free position (similar to Inspection balloon logic)
+      const finalPos = findCollisionFreePosition(normX, normY, annotations, pdfDimensions.width, pdfDimensions.height);
+      
+      // Create backend candidate first
+      const response = await api.post(`/sks/workspaces/analysis-runs/${runId}/candidates`, {
+        pageNumber: 1,
+        normX: finalPos.x,
+        normY: finalPos.y,
+        leaderStartX: normX,
+        leaderStartY: normY,
+        originalText: 'Manual Entry',
+        parameterName: 'unknown',
+        value: null,
+        unit: null,
+        viewReference: null
+      });
+      
+      const candidate = response.data.candidate;
+      
+      // Create annotation from backend response
+      const newIndex = annotations.length + 1;
+      const newAnnotation: EngineeringAnnotation = {
+        id: candidate.id,
+        candidateId: candidate.id,
+        pageNumber: 1,
+        normX: finalPos.x,
+        normY: finalPos.y,
+        leaderStartX: normX,
+        leaderStartY: normY,
+        originalText: candidate.originalDimensionText,
+        parameterName: candidate.normalizedParameterName,
+        nominalValue: candidate.value || 0,
+        unit: candidate.unit || '',
+        confidence: 1.0,
+        reviewDecision: 'PENDING',
+        index: newIndex,
+        bbox: {
+          x0: normX - 0.01,
+          y0: normY - 0.01,
+          x1: normX + 0.01,
+          y1: normY + 0.01
+        }
+      };
+      
+      // Add to local state
+      setAnnotations((prev) => [...prev, newAnnotation]);
+      setSelectedAnnotationId(newAnnotation.id);
+      
+      console.log('Manual annotation created:', newAnnotation.id);
+      
+    } catch (err: any) {
+      console.error('Failed to create annotation:', err);
+      alert('Failed to create annotation: ' + (err?.response?.data?.error || err.message));
+    } finally {
+      setIsCreatingAnnotation(false);
+    }
+  };
+
+  // Collision avoidance helper function
+  const findCollisionFreePosition = (
+    targetX: number,
+    targetY: number,
+    existingAnnotations: EngineeringAnnotation[],
+    width: number,
+    height: number
+  ): { x: number; y: number } => {
+    const radius = 22 / width; // Annotation radius in normalized coordinates
+    let finalX = targetX;
+    let finalY = targetY;
+    let attempts = 0;
+    let angle = 0;
+    let distance = 0;
+    
+    while (attempts < 20) {
+      let isColliding = false;
+      
+      for (const ann of existingAnnotations) {
+        const dist = Math.hypot(finalX - ann.normX, finalY - ann.normY);
+        
+        if (dist < radius * 2.2) {
+          isColliding = true;
+          break;
+        }
+      }
+      
+      if (!isColliding) {
+        return { x: finalX, y: finalY };
+      }
+      
+      attempts++;
+      angle += (Math.PI / 4); // 45 degrees
+      distance = radius * 2.5 * Math.ceil(attempts / 8);
+      finalX = targetX + Math.cos(angle) * distance;
+      finalY = targetY + Math.sin(angle) * distance;
+      
+      // Keep within bounds
+      finalX = Math.max(0.02, Math.min(0.98, finalX));
+      finalY = Math.max(0.02, Math.min(0.98, finalY));
+    }
+    
+    return { x: targetX, y: targetY };
   };
 
   // Loading state
@@ -227,8 +429,65 @@ export const SksEngineeringDrawingWorkspace: React.FC = () => {
             </div>
           </div>
 
-          {/* Right: Controls */}
+          {/* Right: Tool Selection & Controls */}
           <div className="flex items-center gap-4">
+            {/* Tool Selection */}
+            <div className="flex items-center gap-1.5 rounded-xl border border-slate-300 bg-slate-100 p-1 dark:border-slate-800 dark:bg-slate-950">
+              <button
+                onClick={() => setActiveTool('SELECT')}
+                className={`flex items-center gap-2 rounded-lg px-3 py-1.5 text-xs font-bold transition-all ${
+                  activeTool === 'SELECT'
+                    ? 'bg-blue-600 text-white shadow-md shadow-blue-500/20'
+                    : 'text-slate-700 hover:bg-slate-200 hover:text-slate-900 dark:text-slate-300 dark:hover:bg-slate-800 dark:hover:text-white'
+                }`}
+                title="Select Tool (Select and move annotations)"
+              >
+                <MousePointer className="h-4 w-4" />
+                <span>Select</span>
+              </button>
+
+              <button
+                onClick={() => setActiveTool('ANNOTATION')}
+                className={`flex items-center gap-2 rounded-lg px-3 py-1.5 text-xs font-bold transition-all ${
+                  activeTool === 'ANNOTATION'
+                    ? 'bg-blue-600 text-white shadow-md shadow-blue-500/20'
+                    : 'text-slate-700 hover:bg-slate-200 hover:text-slate-900 dark:text-slate-300 dark:hover:bg-slate-800 dark:hover:text-white'
+                }`}
+                title="Add Annotation Tool (Click on drawing to add)"
+              >
+                <CircleDot className="h-4 w-4" />
+                <span>Add Annotation</span>
+              </button>
+
+              <button
+                onClick={() => setActiveTool('PAN')}
+                className={`flex items-center gap-2 rounded-lg px-3 py-1.5 text-xs font-bold transition-all ${
+                  activeTool === 'PAN'
+                    ? 'bg-blue-600 text-white shadow-md shadow-blue-500/20'
+                    : 'text-slate-700 hover:bg-slate-200 hover:text-slate-900 dark:text-slate-300 dark:hover:bg-slate-800 dark:hover:text-white'
+                }`}
+                title="Pan Tool (Drag to move the view)"
+              >
+                <Move className="h-4 w-4" />
+                <span>Pan</span>
+              </button>
+            </div>
+
+            {/* Delete Button */}
+            {selectedAnnotationId && activeTool === 'SELECT' && (
+              <button
+                onClick={handleDeleteAnnotation}
+                className="flex items-center gap-1.5 rounded-lg border border-rose-300 bg-rose-50 px-3 py-2 text-xs font-bold text-rose-800 transition-colors hover:bg-rose-100 dark:border-rose-900 dark:bg-rose-950/30 dark:text-rose-300"
+                title="Delete Selected Annotation (Delete key)"
+              >
+                <Trash2 className="h-4 w-4" />
+                Delete
+              </button>
+            )}
+
+            {/* Divider */}
+            <div className="h-6 w-px bg-slate-300 dark:bg-slate-700" />
+
             {/* Zoom controls */}
             <button
               onClick={handleZoomOut}
@@ -319,6 +578,11 @@ export const SksEngineeringDrawingWorkspace: React.FC = () => {
                       <p className="mt-1 text-xs text-slate-600 dark:text-slate-400">
                         {annotation.parameterName}
                       </p>
+                      <p className="mt-1 text-xs font-semibold text-cyan-700 dark:text-cyan-400">
+                        {annotation.nominalValue !== null && annotation.nominalValue !== undefined 
+                          ? `${annotation.nominalValue} ${annotation.unit}` 
+                          : 'No value'}
+                      </p>
                       <p className="mt-1 text-xs text-slate-500">
                         Page {annotation.pageNumber} · {annotation.viewReference || 'Unknown view'}
                       </p>
@@ -401,7 +665,14 @@ export const SksEngineeringDrawingWorkspace: React.FC = () => {
         {/* Canvas Area */}
         <div
           ref={containerRef}
-          className="relative flex-1 overflow-auto bg-slate-100 dark:bg-slate-950"
+          onMouseDown={handleMouseDownPan}
+          className={`relative flex-1 overflow-auto bg-slate-100 dark:bg-slate-950 ${
+            activeTool === 'PAN' 
+              ? (isPanning ? 'cursor-grabbing' : 'cursor-grab')
+              : activeTool === 'ANNOTATION'
+              ? 'cursor-crosshair'
+              : ''
+          }`}
         >
           {drawingUrl ? (
             <div className="relative p-8">
@@ -426,9 +697,11 @@ export const SksEngineeringDrawingWorkspace: React.FC = () => {
                     mode="annotation"
                     annotations={annotations}
                     selectedAnnotationId={selectedAnnotationId}
+                    activeTool={activeTool}
                     onAnnotationClick={handleAnnotationClick}
                     onAnnotationMove={handleAnnotationMove}
-                    readonly={false}
+                    onCanvasClick={handleCanvasClick}
+                    readonly={activeTool === 'PAN'}
                     showConfidence={showConfidence}
                     showDebugOverlay={showDebugOverlay}
                   />

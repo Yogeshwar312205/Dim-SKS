@@ -308,6 +308,7 @@ export async function getEngineeringAnalysisRun(
         },
         initiatedBy: { select: { id: true, name: true } },
         candidates: {
+          where: { isDeleted: false },
           orderBy: { candidateIndex: 'asc' },
           include: {
             reviews: {

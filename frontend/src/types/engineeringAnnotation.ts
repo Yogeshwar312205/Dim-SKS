@@ -88,13 +88,25 @@ export function getAnnotationColors(decision: string): AnnotationColors {
 }
 
 /**
+ * Correction data structure
+ */
+export interface EngineeringCandidateCorrection {
+  normalizedParameterName: string;
+  value: number | null;
+  unit: string | null;
+  pageNumber: number;
+  viewReference: string;
+}
+
+/**
  * Convert EngineeringAnalysisCandidate to EngineeringAnnotation
  */
 export interface EngineeringAnalysisCandidate {
   id: string;
   originalDimensionText: string;
   normalizedParameterName: string;
-  nominalValue: number;
+  value?: number | null;
+  nominalValue?: number;
   unit: string;
   confidence: number;
   pageNumber: number;
@@ -112,6 +124,7 @@ export interface EngineeringAnalysisCandidate {
   featureType?: string;
   reviews: Array<{
     decision: 'ACCEPT' | 'CORRECT' | 'REJECT';
+    correction?: EngineeringCandidateCorrection | null;
   }>;
 }
 
@@ -120,6 +133,21 @@ export function candidateToAnnotation(
   index: number
 ): EngineeringAnnotation {
   const bbox = candidate.location.bbox;
+  
+  // Check if there's a correction in the reviews
+  const latestCorrection = candidate.reviews.find(
+    (review) => review.decision === 'CORRECT' && review.correction
+  )?.correction;
+  
+  // Use corrected values if available, otherwise use original candidate values
+  const displayValue = latestCorrection?.value !== undefined && latestCorrection?.value !== null
+    ? latestCorrection.value
+    : (candidate.value ?? candidate.nominalValue ?? 0);
+  
+  const displayUnit = latestCorrection?.unit || candidate.unit || '';
+  
+  const displayParameterName = latestCorrection?.normalizedParameterName 
+    || candidate.normalizedParameterName;
   
   // Calculate center of detection bounding box for leader line target
   const leaderTargetX = bbox.x0 + (bbox.x1 - bbox.x0) / 2;
@@ -144,9 +172,9 @@ export function candidateToAnnotation(
     leaderStartY: leaderTargetY,
     
     originalText: candidate.originalDimensionText,
-    parameterName: candidate.normalizedParameterName.replace(/_/g, ' '),
-    nominalValue: candidate.nominalValue,
-    unit: candidate.unit,
+    parameterName: displayParameterName.replace(/_/g, ' '),
+    nominalValue: displayValue,
+    unit: displayUnit,
     confidence: candidate.confidence,
     
     reviewDecision: candidate.reviews[0]?.decision || 'PENDING',
@@ -154,7 +182,7 @@ export function candidateToAnnotation(
     index,
     bbox,
     
-    viewReference: candidate.viewReference,
+    viewReference: latestCorrection?.viewReference || candidate.viewReference,
     featureType: candidate.featureType
   };
 }

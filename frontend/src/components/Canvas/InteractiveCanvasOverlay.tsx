@@ -29,8 +29,10 @@ interface InteractiveCanvasOverlayProps {
   mode: 'annotation';  // Start with annotation mode only
   annotations: EngineeringAnnotation[];
   selectedAnnotationId: string | null;
+  activeTool?: 'SELECT' | 'ANNOTATION' | 'PAN';
   onAnnotationClick?: (id: string) => void;
   onAnnotationMove?: (id: string, normX: number, normY: number) => void;
+  onCanvasClick?: (normX: number, normY: number) => void;
   readonly?: boolean;
   showConfidence?: boolean;
   showDebugOverlay?: boolean;
@@ -42,8 +44,10 @@ export const InteractiveCanvasOverlay: React.FC<InteractiveCanvasOverlayProps> =
   mode,
   annotations,
   selectedAnnotationId,
+  activeTool = 'SELECT',
   onAnnotationClick,
   onAnnotationMove,
+  onCanvasClick,
   readonly = false,
   showConfidence = true,
   showDebugOverlay = false
@@ -58,8 +62,8 @@ export const InteractiveCanvasOverlay: React.FC<InteractiveCanvasOverlayProps> =
     const fabricCanvas = new fabric.Canvas(canvasElRef.current, {
       width,
       height,
-      selection: false,  // Disable group selection
-      hoverCursor: readonly ? 'default' : 'pointer'
+      selection: activeTool === 'SELECT',
+      hoverCursor: activeTool === 'PAN' ? 'grab' : activeTool === 'ANNOTATION' ? 'crosshair' : (readonly ? 'default' : 'pointer')
     });
 
     fabricCanvasRef.current = fabricCanvas;
@@ -68,7 +72,32 @@ export const InteractiveCanvasOverlay: React.FC<InteractiveCanvasOverlayProps> =
       fabricCanvas.dispose();
       fabricCanvasRef.current = null;
     };
-  }, [width, height, readonly]);
+  }, [width, height, readonly, activeTool]);
+
+  // 1.5. Handle canvas clicks for adding annotations
+  useEffect(() => {
+    const fc = fabricCanvasRef.current;
+    if (!fc) return;
+
+    const handleMouseDown = (options: fabric.IEvent) => {
+      if (activeTool !== 'ANNOTATION' || !onCanvasClick) return;
+      
+      // Only create if clicking on empty canvas (not on existing annotation)
+      if (options.target) return;
+      
+      const pointer = fc.getPointer(options.e);
+      const normX = pointer.x / width;
+      const normY = pointer.y / height;
+      
+      onCanvasClick(normX, normY);
+    };
+
+    fc.on('mouse:down', handleMouseDown);
+    
+    return () => {
+      fc.off('mouse:down', handleMouseDown);
+    };
+  }, [activeTool, width, height, onCanvasClick]);
 
   // 2. Render Annotations onto Fabric Canvas
   useEffect(() => {
@@ -186,13 +215,13 @@ export const InteractiveCanvasOverlay: React.FC<InteractiveCanvasOverlayProps> =
         originY: 'center',
         hasControls: false,
         hasBorders: false,
-        selectable: !readonly,
+        selectable: activeTool === 'SELECT' && !readonly,
         data: { annotationId: annotation.id }
       });
 
       // Click handler
       annotationGroup.on('mousedown', () => {
-        if (onAnnotationClick) {
+        if (activeTool === 'SELECT' && onAnnotationClick) {
           onAnnotationClick(annotation.id);
         }
       });
@@ -231,6 +260,7 @@ export const InteractiveCanvasOverlay: React.FC<InteractiveCanvasOverlayProps> =
     width,
     height,
     readonly,
+    activeTool,
     showConfidence,
     showDebugOverlay,
     onAnnotationClick,
@@ -238,7 +268,7 @@ export const InteractiveCanvasOverlay: React.FC<InteractiveCanvasOverlayProps> =
   ]);
 
   return (
-    <div className={`absolute top-0 left-0 ${readonly ? 'pointer-events-none' : 'pointer-events-auto'}`}>
+    <div className={`absolute top-0 left-0 ${activeTool === 'PAN' ? 'pointer-events-none' : 'pointer-events-auto'}`}>
       <canvas ref={canvasElRef} />
     </div>
   );
