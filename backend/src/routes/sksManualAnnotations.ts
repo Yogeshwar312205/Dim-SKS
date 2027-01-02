@@ -292,4 +292,330 @@ router.post(
   }
 );
 
+/**
+ * PATCH /api/sks/workspaces/analysis-candidates/:id/observations
+ * Update observation measurements and MMR for LIR
+ */
+router.patch(
+  '/analysis-candidates/:id/observations',
+  authenticateToken,
+  async (req: any, res) => {
+    try {
+      const { id } = req.params;
+      const {
+        observation1,
+        observation2,
+        observation3,
+        observation4,
+        observation5,
+        mmr
+      } = req.body;
+
+      // Get candidate with spec limits
+      const candidate = await prisma.engineeringAnalysisCandidate.findUnique({
+        where: { id }
+      });
+
+      if (!candidate) {
+        return res.status(404).json({ error: 'Candidate not found' });
+      }
+
+      // Evaluate observations against spec limits
+      const observations = [
+        observation1,
+        observation2,
+        observation3,
+        observation4,
+        observation5
+      ].filter((obs) => obs !== null && obs !== undefined);
+
+      let evaluationStatus = 'PENDING';
+
+      if (observations.length > 0 && 
+          candidate.specificationMin !== null && 
+          candidate.specificationMax !== null) {
+        
+        const allInSpec = observations.every(
+          (obs) => obs >= candidate.specificationMin! && obs <= candidate.specificationMax!
+        );
+        
+        const anyOutOfSpec = observations.some(
+          (obs) => obs < candidate.specificationMin! || obs > candidate.specificationMax!
+        );
+
+        if (observations.length === 5) {
+          // All 5 observations present
+          evaluationStatus = allInSpec ? 'OK' : 'NOT_OK';
+        } else {
+          // Partial observations
+          evaluationStatus = anyOutOfSpec ? 'NOT_OK' : 'PARTIAL';
+        }
+      }
+
+      // Update candidate
+      const updated = await prisma.engineeringAnalysisCandidate.update({
+        where: { id },
+        data: {
+          observation1: observation1 ?? null,
+          observation2: observation2 ?? null,
+          observation3: observation3 ?? null,
+          observation4: observation4 ?? null,
+          observation5: observation5 ?? null,
+          mmr: mmr ?? null,
+          evaluationStatus
+        }
+      });
+
+      return res.json({
+        success: true,
+        candidate: {
+          ...updated,
+          location: JSON.parse(updated.location),
+          metadata: updated.metadata ? JSON.parse(updated.metadata) : null
+        }
+      });
+    } catch (error) {
+      console.error('Error updating observations:', error);
+      return res.status(500).json({
+        error: 'Failed to update observations',
+        details: error instanceof Error ? error.message : 'Unknown error'
+      });
+    }
+  }
+);
+
+/**
+ * POST /api/sks/workspaces/analysis-candidates/:id/evaluate
+ * Manually trigger evaluation of observations
+ */
+router.post(
+  '/analysis-candidates/:id/evaluate',
+  authenticateToken,
+  async (req: any, res) => {
+    try {
+      const { id } = req.params;
+
+      const candidate = await prisma.engineeringAnalysisCandidate.findUnique({
+        where: { id }
+      });
+
+      if (!candidate) {
+        return res.status(404).json({ error: 'Candidate not found' });
+      }
+
+      // Collect observations
+      const observations = [
+        candidate.observation1,
+        candidate.observation2,
+        candidate.observation3,
+        candidate.observation4,
+        candidate.observation5
+      ].filter((obs) => obs !== null && obs !== undefined) as number[];
+
+      let evaluationStatus = 'PENDING';
+      let evaluationDetails: any = {
+        totalObservations: observations.length,
+        inSpecCount: 0,
+        outOfSpecCount: 0,
+        observations: []
+      };
+
+      if (observations.length > 0 && 
+          candidate.specificationMin !== null && 
+          candidate.specificationMax !== null) {
+        
+        observations.forEach((obs) => {
+          const inSpec = obs >= candidate.specificationMin! && obs <= candidate.specificationMax!;
+          evaluationDetails.observations.push({
+            value: obs,
+            inSpec,
+            deviation: inSpec ? 0 : Math.min(
+              Math.abs(obs - candidate.specificationMin!),
+              Math.abs(obs - candidate.specificationMax!)
+            )
+          });
+          
+          if (inSpec) {
+            evaluationDetails.inSpecCount++;
+          } else {
+            evaluationDetails.outOfSpecCount++;
+          }
+        });
+
+        if (observations.length === 5) {
+          evaluationStatus = evaluationDetails.outOfSpecCount === 0 ? 'OK' : 'NOT_OK';
+        } else {
+          evaluationStatus = evaluationDetails.outOfSpecCount > 0 ? 'NOT_OK' : 'PARTIAL';
+        }
+      } else if (observations.length === 0) {
+        evaluationStatus = 'PENDING';
+      } else {
+        // No spec limits available
+        evaluationStatus = 'PENDING';
+        evaluationDetails.note = 'Specification limits not available';
+      }
+
+      // Update status
+      const updated = await prisma.engineeringAnalysisCandidate.update({
+        where: { id },
+        data: { evaluationStatus }
+      });
+
+      return res.json({
+        success: true,
+        evaluationStatus,
+        details: evaluationDetails,
+        candidate: {
+          ...updated,
+          location: JSON.parse(updated.location),
+          metadata: updated.metadata ? JSON.parse(updated.metadata) : null
+        }
+      });
+    } catch (error) {
+      console.error('Error evaluating candidate:', error);
+      return res.status(500).json({
+        error: 'Failed to evaluate candidate',
+        details: error instanceof Error ? error.message : 'Unknown error'
+      });
+    }
+  }
+);
+
+/**
+ * POST /api/sks/workspaces/analysis-candidates/:id/approve
+ * Engineer approves inspection results for LIR
+ */
+router.post(
+  '/analysis-candidates/:id/approve',
+  authenticateToken,
+  async (req: any, res) => {
+    try {
+      const { id } = req.params;
+      const { comment } = req.body;
+
+      // Check role - only ENGINEER or ADMIN can approve
+      if (!['ENGINEER', 'ADMIN'].includes(req.user?.role)) {
+        return res.status(403).json({ 
+          error: 'Only engineers or administrators can approve inspection results' 
+        });
+      }
+
+      const candidate = await prisma.engineeringAnalysisCandidate.findUnique({
+        where: { id }
+      });
+
+      if (!candidate) {
+        return res.status(404).json({ error: 'Candidate not found' });
+      }
+
+      // Check if evaluation is complete
+      if (candidate.evaluationStatus === 'PENDING') {
+        return res.status(400).json({ 
+          error: 'Cannot approve: Observations not yet evaluated. Please enter measurement data first.' 
+        });
+      }
+
+      // Update approval status
+      const updated = await prisma.engineeringAnalysisCandidate.update({
+        where: { id },
+        data: {
+          engineerApprovalStatus: 'APPROVED',
+          engineerApprovedBy: req.user.id,
+          engineerApprovedAt: new Date().toISOString(),
+          engineerComment: comment || null
+        }
+      });
+
+      return res.json({
+        success: true,
+        message: 'Inspection result approved successfully',
+        candidate: {
+          ...updated,
+          location: JSON.parse(updated.location),
+          metadata: updated.metadata ? JSON.parse(updated.metadata) : null,
+          approver: {
+            id: req.user.id,
+            name: req.user.name,
+            email: req.user.email
+          }
+        }
+      });
+    } catch (error) {
+      console.error('Error approving candidate:', error);
+      return res.status(500).json({
+        error: 'Failed to approve inspection result',
+        details: error instanceof Error ? error.message : 'Unknown error'
+      });
+    }
+  }
+);
+
+/**
+ * POST /api/sks/workspaces/analysis-candidates/:id/reject
+ * Engineer rejects inspection results for LIR
+ */
+router.post(
+  '/analysis-candidates/:id/reject',
+  authenticateToken,
+  async (req: any, res) => {
+    try {
+      const { id } = req.params;
+      const { comment } = req.body;
+
+      // Check role - only ENGINEER or ADMIN can reject
+      if (!['ENGINEER', 'ADMIN'].includes(req.user?.role)) {
+        return res.status(403).json({ 
+          error: 'Only engineers or administrators can reject inspection results' 
+        });
+      }
+
+      if (!comment || comment.trim() === '') {
+        return res.status(400).json({ 
+          error: 'Rejection reason is required. Please provide a comment explaining why this result is being rejected.' 
+        });
+      }
+
+      const candidate = await prisma.engineeringAnalysisCandidate.findUnique({
+        where: { id }
+      });
+
+      if (!candidate) {
+        return res.status(404).json({ error: 'Candidate not found' });
+      }
+
+      // Update rejection status
+      const updated = await prisma.engineeringAnalysisCandidate.update({
+        where: { id },
+        data: {
+          engineerApprovalStatus: 'REJECTED',
+          engineerApprovedBy: req.user.id,
+          engineerApprovedAt: new Date().toISOString(),
+          engineerComment: comment.trim()
+        }
+      });
+
+      return res.json({
+        success: true,
+        message: 'Inspection result rejected',
+        candidate: {
+          ...updated,
+          location: JSON.parse(updated.location),
+          metadata: updated.metadata ? JSON.parse(updated.metadata) : null,
+          approver: {
+            id: req.user.id,
+            name: req.user.name,
+            email: req.user.email
+          }
+        }
+      });
+    } catch (error) {
+      console.error('Error rejecting candidate:', error);
+      return res.status(500).json({
+        error: 'Failed to reject inspection result',
+        details: error instanceof Error ? error.message : 'Unknown error'
+      });
+    }
+  }
+);
+
 export default router;

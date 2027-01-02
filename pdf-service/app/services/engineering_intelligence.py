@@ -128,6 +128,13 @@ def _make_candidates(
                         "normY": result.get("normY"),
                     },
                     "sourceEvidence": result,
+                    # LIR fields - preserve from extraction
+                    "nominalValue": result.get("nominalValue"),
+                    "specificationMin": result.get("specificationMin"),
+                    "specificationMax": result.get("specificationMax"),
+                    "toleranceType": result.get("toleranceType"),
+                    "recommendedMeasuringTool": result.get("recommendedMeasuringTool"),
+                    "originalAIExtraction": result.get("originalAIExtraction"),
                 }
             )
     return candidates, warnings
@@ -290,6 +297,13 @@ def _normalise_classifications(
             "confidence": confidence,
             "explanation": explanation.strip(),
             "reviewStatus": "UNVERIFIED",
+            # LIR fields - preserve from extraction
+            "nominalValue": source.get("nominalValue"),
+            "specificationMin": source.get("specificationMin"),
+            "specificationMax": source.get("specificationMax"),
+            "toleranceType": source.get("toleranceType"),
+            "recommendedMeasuringTool": source.get("recommendedMeasuringTool"),
+            "originalAIExtraction": source.get("originalAIExtraction"),
         }
 
     results = []
@@ -320,6 +334,13 @@ def _normalise_classifications(
                     "manual review is required."
                 ),
                 "reviewStatus": "UNVERIFIED",
+                # LIR fields - preserve from extraction even if not classified
+                "nominalValue": candidate.get("nominalValue"),
+                "specificationMin": candidate.get("specificationMin"),
+                "specificationMax": candidate.get("specificationMax"),
+                "toleranceType": candidate.get("toleranceType"),
+                "recommendedMeasuringTool": candidate.get("recommendedMeasuringTool"),
+                "originalAIExtraction": candidate.get("originalAIExtraction"),
             }
         results.append(result)
     return results, warnings

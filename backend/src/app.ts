@@ -20,6 +20,8 @@ import inspectionExecutionRoutes from './routes/inspectionExecutionRoutes';
 import sksLirReportRoutes from './routes/sksLirReportRoutes';
 import sksManualAnnotations from './routes/sksManualAnnotations';
 import sksInspectionSessionsRoutes from './routes/sksInspectionSessionsRoutes';
+import lirReportRoutes from './routes/lirReportRoutes';
+import lirDirectGenerationRoutes from './routes/lirDirectGenerationRoutes';
 
 const app = express();
 
@@ -56,6 +58,8 @@ app.use('/api/sks', inspectionExecutionRoutes);
 app.use('/api/sks', sksLirReportRoutes);
 app.use('/api/sks/workspaces', sksManualAnnotations);
 app.use('/api/sks-inspection-sessions', sksInspectionSessionsRoutes);
+app.use('/api/sks/lir-reports', lirReportRoutes);
+app.use('/api/sks/lir-direct', lirDirectGenerationRoutes);
 
 // Error handling middleware
 app.use((err: any, req: express.Request, res: express.Response, next: express.NextFunction) => {

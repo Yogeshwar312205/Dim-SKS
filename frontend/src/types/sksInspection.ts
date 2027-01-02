@@ -68,6 +68,24 @@ export interface EngineeringAnalysisCandidate {
   confidence: number;
   explanation: string;
   reviews: EngineeringAnalysisReview[];
+  // LIR (Layout Inspection Report) fields
+  serialNumber?: number | null;
+  nominalValue?: number | null;
+  specificationMin?: number | null;
+  specificationMax?: number | null;
+  toleranceType?: 'BILATERAL' | 'UNILATERAL_PLUS' | 'UNILATERAL_MINUS' | 'ASYMMETRIC' | 'LIMIT' | 'RANGE' | 'NONE' | null;
+  mmr?: string | null; // Measuring instrument (MMR = Means of Measurement and Recording)
+  observation1?: number | null;
+  observation2?: number | null;
+  observation3?: number | null;
+  observation4?: number | null;
+  observation5?: number | null;
+  evaluationStatus?: 'OK' | 'NOT_OK' | 'PARTIAL' | 'PENDING' | null;
+  engineerApprovalStatus?: 'PENDING' | 'APPROVED' | 'REJECTED' | null;
+  engineerApprovedBy?: string | null;
+  engineerApprovedAt?: string | null;
+  engineerComment?: string | null;
+  originalAIExtraction?: string | null;
 }
 
 export interface EngineeringAnalysisRunSummary {

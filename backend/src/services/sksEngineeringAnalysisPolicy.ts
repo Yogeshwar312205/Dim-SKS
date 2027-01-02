@@ -40,6 +40,13 @@ export interface EngineeringAnalysisCandidateInput {
   confidence: number;
   explanation: string;
   reviewStatus: 'UNVERIFIED';
+  // LIR fields - optional, populated from AI tolerance parsing
+  nominalValue?: number | null;
+  specificationMin?: number | null;
+  specificationMax?: number | null;
+  toleranceType?: string | null;
+  recommendedMeasuringTool?: string | null;  // AI-recommended measuring instrument
+  originalAIExtraction?: string | null;
 }
 
 export interface EngineeringAnalysisOutput {

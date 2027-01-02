@@ -269,7 +269,14 @@ export async function createEngineeringAnalysisRun(
               location: serializeJson(item.location),
               source: item.source,
               confidence: item.confidence,
-              explanation: item.explanation
+              explanation: item.explanation,
+              // LIR fields - from AI tolerance parsing
+              nominalValue: item.nominalValue ?? null,
+              specificationMin: item.specificationMin ?? null,
+              specificationMax: item.specificationMax ?? null,
+              toleranceType: item.toleranceType ?? null,
+              mmr: item.recommendedMeasuringTool ?? null,  // AI-recommended measuring instrument
+              originalAIExtraction: item.originalAIExtraction ?? null
             }))
           }
         },

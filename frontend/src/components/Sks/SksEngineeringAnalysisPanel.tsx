@@ -7,10 +7,12 @@ import {
   LoaderCircle,
   Play,
   ShieldCheck,
-  X
+  X,
+  FileText
 } from 'lucide-react';
 import api from '../../services/api';
 import { useAuthStore } from '../../store/useAuthStore';
+import { parseTolerance, formatToleranceType, getToleranceSymbol } from '../../utils/toleranceParser';
 import {
   EngineeringAnalysisCandidate,
   EngineeringAnalysisRun,
@@ -19,6 +21,7 @@ import {
   EngineeringReviewDecision,
   SksWorkspaceSession
 } from '../../types/sksInspection';
+import { EngineeringAnalysisLirDialog } from './EngineeringAnalysisLirDialog';
 
 const parameterNames = [
   'overall_length',
@@ -77,6 +80,42 @@ const CandidateCard: React.FC<CandidateCardProps> = ({
 }) => {
   const [editing, setEditing] = useState(false);
   const [comment, setComment] = useState('');
+  
+  // LIR state
+  const [observations, setObservations] = useState({
+    observation1: candidate.observation1 ?? null,
+    observation2: candidate.observation2 ?? null,
+    observation3: candidate.observation3 ?? null,
+    observation4: candidate.observation4 ?? null,
+    observation5: candidate.observation5 ?? null
+  });
+  const [mmr, setMmr] = useState(candidate.mmr || '');
+  const [evaluationStatus, setEvaluationStatus] = useState(candidate.evaluationStatus || 'PENDING');
+  const [savingObservations, setSavingObservations] = useState(false);
+  
+  // Approval state
+  const [engineerApprovalStatus, setEngineerApprovalStatus] = useState(
+    candidate.engineerApprovalStatus || 'PENDING'
+  );
+  const [approvalComment, setApprovalComment] = useState('');
+  const [showApprovalSection, setShowApprovalSection] = useState(false);
+  const [approvingCandidate, setApprovingCandidate] = useState(false);
+
+  // Auto-calculate tolerance values if not present
+  const calculatedTolerance = React.useMemo(() => {
+    // If already have values from backend, use them
+    if (candidate.specificationMin !== null || candidate.specificationMax !== null || candidate.toleranceType) {
+      return {
+        specificationMin: candidate.specificationMin,
+        specificationMax: candidate.specificationMax,
+        nominalValue: candidate.nominalValue,
+        toleranceType: candidate.toleranceType
+      };
+    }
+    // Otherwise, parse from original text
+    return parseTolerance(candidate.originalDimensionText);
+  }, [candidate.originalDimensionText, candidate.specificationMin, candidate.specificationMax, candidate.nominalValue, candidate.toleranceType]);
+  
   const savedCorrection = candidate.reviews.find(
     (review) => review.decision === 'CORRECT' && review.correction
   )?.correction;
@@ -99,6 +138,96 @@ const CandidateCard: React.FC<CandidateCardProps> = ({
   const latestCorrection = candidate.reviews.find(
     (review) => review.decision === 'CORRECT' && review.correction
   )?.correction;
+
+  // Save observations and MMR to backend
+  const saveObservations = async () => {
+    setSavingObservations(true);
+    try {
+      const response = await api.patch(
+        `/sks/workspaces/analysis-candidates/${candidate.id}/observations`,
+        {
+          observation1: observations.observation1,
+          observation2: observations.observation2,
+          observation3: observations.observation3,
+          observation4: observations.observation4,
+          observation5: observations.observation5,
+          mmr
+        }
+      );
+      
+      if (response.data.success) {
+        setEvaluationStatus(response.data.candidate.evaluationStatus);
+        console.log('✅ Observations saved and evaluated:', response.data.candidate.evaluationStatus);
+      }
+    } catch (error) {
+      console.error('❌ Failed to save observations:', error);
+    } finally {
+      setSavingObservations(false);
+    }
+  };
+
+  // Handle observation input change
+  const handleObservationChange = (obsNum: number, value: string) => {
+    const numValue = value === '' ? null : parseFloat(value);
+    setObservations((prev) => ({
+      ...prev,
+      [`observation${obsNum}`]: numValue
+    }));
+  };
+
+  // Handle MMR change
+  const handleMmrChange = (value: string) => {
+    setMmr(value);
+  };
+
+  // Handle approval
+  const handleApprove = async () => {
+    setApprovingCandidate(true);
+    try {
+      const response = await api.post(
+        `/sks/workspaces/analysis-candidates/${candidate.id}/approve`,
+        { comment: approvalComment.trim() || null }
+      );
+      
+      if (response.data.success) {
+        setEngineerApprovalStatus('APPROVED');
+        setShowApprovalSection(false);
+        console.log('✅ Inspection result approved');
+      }
+    } catch (error: any) {
+      console.error('❌ Failed to approve:', error);
+      alert(error.response?.data?.error || 'Failed to approve inspection result');
+    } finally {
+      setApprovingCandidate(false);
+    }
+  };
+
+  // Handle rejection
+  const handleReject = async () => {
+    if (!approvalComment.trim()) {
+      alert('Please provide a reason for rejection');
+      return;
+    }
+    
+    setApprovingCandidate(true);
+    try {
+      const response = await api.post(
+        `/sks/workspaces/analysis-candidates/${candidate.id}/reject`,
+        { comment: approvalComment.trim() }
+      );
+      
+      if (response.data.success) {
+        setEngineerApprovalStatus('REJECTED');
+        setShowApprovalSection(false);
+        console.log('❌ Inspection result rejected');
+      }
+    } catch (error: any) {
+      console.error('❌ Failed to reject:', error);
+      alert(error.response?.data?.error || 'Failed to reject inspection result');
+    } finally {
+      setApprovingCandidate(false);
+    }
+  };
 
   const handleDecision = (decision: 'ACCEPT' | 'REJECT') => {
     void onReview(candidate.id, {
@@ -202,6 +331,287 @@ const CandidateCard: React.FC<CandidateCardProps> = ({
           </p>
         </div>
       </div>
+
+      {/* LIR Specification Section - Always show for observation entry */}
+      <div className="mt-4 rounded-lg border-2 border-blue-200 bg-blue-50/50 p-4 dark:border-blue-900 dark:bg-blue-950/20">
+        <div className="mb-3 flex items-center justify-between">
+          <h5 className="text-[10px] font-bold uppercase tracking-widest text-blue-700 dark:text-blue-300">
+            📐 Layout Inspection Report Specifications
+          </h5>
+          {calculatedTolerance.toleranceType && calculatedTolerance.toleranceType !== 'NONE' && (
+            <span className="rounded-full bg-blue-600 px-2 py-0.5 text-[9px] font-bold text-white">
+              {getToleranceSymbol(calculatedTolerance.toleranceType)}
+            </span>
+          )}
+        </div>
+        
+        {/* Show original text as reference */}
+        <div className="mb-3 rounded bg-white p-2 dark:bg-slate-950">
+          <p className="text-[9px] font-bold uppercase tracking-wider text-slate-500">
+            Original Dimension Text
+          </p>
+          <p className="mt-0.5 text-xs font-semibold text-slate-700 dark:text-slate-300">
+            {candidate.originalDimensionText}
+          </p>
+        </div>
+          
+          <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+            <div className="rounded-lg bg-white p-3 dark:bg-slate-950">
+              <p className="text-[9px] font-bold uppercase tracking-wider text-slate-500">
+                Specification Min
+              </p>
+              <p className="mt-1 text-sm font-bold text-blue-700 dark:text-blue-300">
+                {calculatedTolerance.specificationMin !== null && calculatedTolerance.specificationMin !== undefined
+                  ? calculatedTolerance.specificationMin.toFixed(4)
+                  : '—'}
+              </p>
+            </div>
+            
+            <div className="rounded-lg bg-white p-3 dark:bg-slate-950">
+              <p className="text-[9px] font-bold uppercase tracking-wider text-slate-500">
+                Specification Max
+              </p>
+              <p className="mt-1 text-sm font-bold text-blue-700 dark:text-blue-300">
+                {calculatedTolerance.specificationMax !== null && calculatedTolerance.specificationMax !== undefined
+                  ? calculatedTolerance.specificationMax.toFixed(4)
+                  : '—'}
+              </p>
+            </div>
+            
+            <div className="rounded-lg bg-white p-3 dark:bg-slate-950">
+              <p className="text-[9px] font-bold uppercase tracking-wider text-slate-500">
+                Nominal Value
+              </p>
+              <p className="mt-1 text-sm font-bold text-slate-700 dark:text-slate-300">
+                {calculatedTolerance.nominalValue !== null && calculatedTolerance.nominalValue !== undefined
+                  ? calculatedTolerance.nominalValue.toFixed(4)
+                  : '—'}
+              </p>
+            </div>
+            
+            <div className="rounded-lg bg-white p-3 dark:bg-slate-950">
+              <p className="text-[9px] font-bold uppercase tracking-wider text-slate-500">
+                Tolerance Type
+              </p>
+              <p className="mt-1 text-xs font-semibold text-slate-700 dark:text-slate-300">
+                {formatToleranceType(calculatedTolerance.toleranceType)}
+              </p>
+            </div>
+          </div>
+
+          {/* MMR (Measuring Instrument) Selector */}
+          <div className="mt-3">
+            <label className="block text-[10px] font-bold uppercase tracking-wider text-slate-600 dark:text-slate-400">
+              MMR (Measuring Instrument)
+            </label>
+            <select
+              value={mmr}
+              onChange={(e) => handleMmrChange(e.target.value)}
+              onBlur={saveObservations}
+              className="mt-1 w-full rounded-lg border border-blue-300 bg-white px-3 py-2 text-xs font-medium text-slate-900 outline-none focus:border-blue-600 dark:border-blue-700 dark:bg-slate-950 dark:text-white"
+            >
+              <option value="">— Select Instrument —</option>
+              <option value="Digital Micrometer">Digital Micrometer</option>
+              <option value="Digital Vernier">Digital Vernier</option>
+              <option value="Profile Projector">Profile Projector</option>
+              <option value="Height Gauge">Height Gauge</option>
+              <option value="CMM">CMM (Coordinate Measuring Machine)</option>
+              <option value="Pin Gauge">Pin Gauge</option>
+              <option value="Thread Gauge">Thread Gauge</option>
+              <option value="Angle Gauge">Angle Gauge</option>
+              <option value="Radius Gauge">Radius Gauge</option>
+              <option value="Visual Inspection">Visual Inspection</option>
+            </select>
+          </div>
+
+          {/* Observation Entry Section */}
+          <div className="mt-4">
+            <div className="mb-2 flex items-center justify-between">
+              <label className="block text-[10px] font-bold uppercase tracking-wider text-slate-600 dark:text-slate-400">
+                Observations (Actual Measurements)
+              </label>
+              <span className={`rounded-full px-2 py-0.5 text-[9px] font-bold ${
+                evaluationStatus === 'OK' 
+                  ? 'bg-green-600 text-white' 
+                  : evaluationStatus === 'NOT_OK'
+                  ? 'bg-red-600 text-white'
+                  : evaluationStatus === 'PARTIAL'
+                  ? 'bg-yellow-600 text-white'
+                  : 'bg-gray-400 text-white'
+              }`}>
+                {evaluationStatus}
+              </span>
+            </div>
+            
+            <div className="grid grid-cols-5 gap-2">
+              {[1, 2, 3, 4, 5].map((num) => {
+                const obsKey = `observation${num}` as keyof typeof observations;
+                const obsValue = observations[obsKey];
+                
+                return (
+                  <div key={num}>
+                    <label className="mb-1 block text-[9px] font-semibold text-slate-500">
+                      Obs {num}
+                    </label>
+                    <input
+                      type="number"
+                      step="any"
+                      placeholder="—"
+                      value={obsValue !== null ? obsValue : ''}
+                      onChange={(e) => handleObservationChange(num, e.target.value)}
+                      onBlur={saveObservations}
+                      disabled={savingObservations}
+                      className="w-full rounded border border-blue-300 bg-white px-2 py-1.5 text-xs font-medium text-slate-900 outline-none focus:border-blue-600 disabled:opacity-50 dark:border-blue-700 dark:bg-slate-950 dark:text-white"
+                    />
+                  </div>
+                );
+              })}
+            </div>
+            
+            <div className="mt-2 flex items-center justify-between">
+              <p className="text-[9px] text-slate-500">
+                Enter up to 5 actual measurement readings. Evaluation calculated automatically.
+              </p>
+              {savingObservations && (
+                <span className="flex items-center gap-1 text-[9px] text-blue-600">
+                  <LoaderCircle className="h-3 w-3 animate-spin" />
+                  Saving...
+                </span>
+              )}
+            </div>
+          </div>
+        </div>
+
+      {/* Engineer Approval Section */}
+      <div className="mt-4 rounded-lg border-2 border-purple-200 bg-purple-50/50 p-4 dark:border-purple-900 dark:bg-purple-950/20">
+          <div className="mb-3 flex items-center justify-between">
+            <h5 className="text-[10px] font-bold uppercase tracking-widest text-purple-700 dark:text-purple-300">
+              👨‍💼 Engineer Approval
+            </h5>
+            <span className={`rounded-full px-2.5 py-0.5 text-[9px] font-bold ${
+              engineerApprovalStatus === 'APPROVED' 
+                ? 'bg-green-600 text-white' 
+                : engineerApprovalStatus === 'REJECTED'
+                ? 'bg-red-600 text-white'
+                : 'bg-gray-400 text-white'
+            }`}>
+              {engineerApprovalStatus}
+            </span>
+          </div>
+
+          {/* Show approval info if already approved/rejected */}
+          {engineerApprovalStatus !== 'PENDING' && (
+            <div className="rounded-lg bg-white p-3 dark:bg-slate-950">
+              <div className="flex items-start justify-between">
+                <div>
+                  <p className="text-[9px] font-bold uppercase tracking-wider text-slate-500">
+                    {engineerApprovalStatus === 'APPROVED' ? 'Approved' : 'Rejected'} by
+                  </p>
+                  <p className="mt-1 text-xs font-semibold text-slate-700 dark:text-slate-300">
+                    {candidate.engineerApprovedBy || 'Unknown'}
+                  </p>
+                  {candidate.engineerApprovedAt && (
+                    <p className="mt-1 text-[9px] text-slate-500">
+                      {new Date(candidate.engineerApprovedAt).toLocaleString()}
+                    </p>
+                  )}
+                </div>
+              </div>
+              
+              {candidate.engineerComment && (
+                <div className="mt-3">
+                  <p className="text-[9px] font-bold uppercase tracking-wider text-slate-500">
+                    Comment
+                  </p>
+                  <p className="mt-1 text-xs text-slate-700 dark:text-slate-300">
+                    {candidate.engineerComment}
+                  </p>
+                </div>
+              )}
+            </div>
+          )}
+
+          {/* Approval actions (only for ENGINEER/ADMIN and if PENDING) */}
+          {canReview && engineerApprovalStatus === 'PENDING' && (
+            <div className="mt-3">
+              {!showApprovalSection ? (
+                <button
+                  onClick={() => setShowApprovalSection(true)}
+                  disabled={evaluationStatus === 'PENDING'}
+                  className="w-full rounded-lg bg-purple-600 px-4 py-2 text-xs font-bold text-white hover:bg-purple-700 disabled:opacity-50 disabled:cursor-not-allowed"
+                >
+                  {evaluationStatus === 'PENDING' 
+                    ? 'Complete observations first to enable approval'
+                    : 'Review & Approve/Reject'}
+                </button>
+              ) : (
+                <div className="space-y-3">
+                  <div>
+                    <label className="mb-1 block text-[10px] font-semibold text-slate-600 dark:text-slate-400">
+                      Comment (optional for approval, required for rejection)
+                    </label>
+                    <textarea
+                      value={approvalComment}
+                      onChange={(e) => setApprovalComment(e.target.value)}
+                      placeholder="Add your review comment here..."
+                      rows={3}
+                      className="w-full rounded-lg border border-purple-300 bg-white px-3 py-2 text-xs text-slate-900 outline-none focus:border-purple-600 dark:border-purple-700 dark:bg-slate-950 dark:text-white"
+                    />
+                  </div>
+
+                  <div className="flex gap-2">
+                    <button
+                      onClick={handleApprove}
+                      disabled={approvingCandidate}
+                      className="flex-1 rounded-lg bg-green-600 px-4 py-2 text-xs font-bold text-white hover:bg-green-700 disabled:opacity-50 flex items-center justify-center gap-1"
+                    >
+                      {approvingCandidate ? (
+                        <>
+                          <LoaderCircle className="h-3 w-3 animate-spin" />
+                          Processing...
+                        </>
+                      ) : (
+                        <>
+                          <Check className="h-3 w-3" />
+                          Approve
+                        </>
+                      )}
+                    </button>
+                    
+                    <button
+                      onClick={handleReject}
+                      disabled={approvingCandidate}
+                      className="flex-1 rounded-lg bg-red-600 px-4 py-2 text-xs font-bold text-white hover:bg-red-700 disabled:opacity-50 flex items-center justify-center gap-1"
+                    >
+                      {approvingCandidate ? (
+                        <>
+                          <LoaderCircle className="h-3 w-3 animate-spin" />
+                          Processing...
+                        </>
+                      ) : (
+                        <>
+                          <X className="h-3 w-3" />
+                          Reject
+                        </>
+                      )}
+                    </button>
+                    
+                    <button
+                      onClick={() => {
+                        setShowApprovalSection(false);
+                        setApprovalComment('');
+                      }}
+                      disabled={approvingCandidate}
+                      className="rounded-lg border border-slate-300 bg-white px-4 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-50 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-300"
+                    >
+                      Cancel
+                    </button>
+                  </div>
+                </div>
+              )}
+            </div>
+          )}
+        </div>
 
       <div className="mt-3 grid gap-3 lg:grid-cols-2">
         <div className="rounded-lg border border-slate-200 p-3 dark:border-slate-800">
@@ -403,6 +813,7 @@ export const SksEngineeringAnalysisPanel: React.FC<SksEngineeringAnalysisPanelPr
   const [reviewingCandidateId, setReviewingCandidateId] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [exportingRun, setExportingRun] = useState(false);
+  const [showLirDialog, setShowLirDialog] = useState(false);
 
   const loadRun = async (runId: string) => {
     const response = await api.get(`/sks/workspaces/analysis-runs/${encodeURIComponent(runId)}`);
@@ -725,6 +1136,13 @@ export const SksEngineeringAnalysisPanel: React.FC<SksEngineeringAnalysisPanelPr
                   <Download className="h-4 w-4" />
                   Export to Excel (Standard Format)
                 </button>
+                <button
+                  onClick={() => setShowLirDialog(true)}
+                  className="inline-flex w-full items-center justify-center gap-2 rounded-lg border-2 border-blue-500 bg-blue-600 px-3 py-2 text-xs font-bold text-white hover:bg-blue-700 disabled:cursor-not-allowed disabled:opacity-50"
+                >
+                  <FileText className="h-4 w-4" />
+                  Generate LIR Report (PDF + Excel)
+                </button>
               </div>
             )}
           </div>
@@ -764,6 +1182,15 @@ export const SksEngineeringAnalysisPanel: React.FC<SksEngineeringAnalysisPanelPr
           )}
         </div>
       </div>
+
+      {/* LIR Report Generation Dialog */}
+      {showLirDialog && session && selectedRunId && (
+        <EngineeringAnalysisLirDialog
+          analysisRunId={selectedRunId}
+          workspaceId={session.id}
+          onClose={() => setShowLirDialog(false)}
+        />
+      )}
     </section>
   );
 };

@@ -44,6 +44,10 @@ model User {
 
   // Phase 3F: SKS LIR Reports
   sksLirReportsGenerated SksLirReport[]
+  
+  // Layout Inspection Reports
+  lirReportsAsInspector  LayoutInspectionReport[] @relation("LIRInspector")
+  lirReportsAsEngineer   LayoutInspectionReport[] @relation("LIREngineer")
 }
 
 model Drawing {
@@ -173,6 +177,9 @@ model SksWorkspace {
   inspectionPlans         InspectionPlan[]
   inspectionExecutionRuns InspectionExecutionRun[]
   sksLirReports           SksLirReport[]
+  
+  // Layout Inspection Reports
+  layoutInspectionReports LayoutInspectionReport[]
 
   @@index([registeredById])
 }
@@ -189,7 +196,8 @@ model EngineeringAnalysisRun {
   aiOutput        String
   createdAt       DateTime     @default(now())
 
-  candidates EngineeringAnalysisCandidate[]
+  candidates              EngineeringAnalysisCandidate[]
+  layoutInspectionReports LayoutInspectionReport[]
 
   @@index([sksWorkspaceId, createdAt])
   @@index([initiatedById])
@@ -220,6 +228,31 @@ model EngineeringAnalysisCandidate {
   leaderX                  Float?          // Normalized X for leader line start
   leaderY                  Float?          // Normalized Y for leader line start
   
+  // LIR (Layout Inspection Report) Fields
+  serialNumber             Int?            // Sequential number in LIR (1, 2, 3...)
+  specificationMin         Float?          // Lower specification limit
+  specificationMax         Float?          // Upper specification limit
+  nominalValue             Float?          // Target/nominal value
+  toleranceType            String?         // "BILATERAL", "UNILATERAL_PLUS", "UNILATERAL_MINUS", "LIMIT", "NONE"
+  mmr                      String?         // Measuring instrument (Digital Micrometer, Profile Projector, etc.)
+  
+  // Observation entries (actual measurements)
+  observation1             Float?
+  observation2             Float?
+  observation3             Float?
+  observation4             Float?
+  observation5             Float?
+  
+  // Evaluation and approval
+  evaluationStatus         String          @default("PENDING") // "OK", "NOT_OK", "PARTIAL", "PENDING"
+  engineerApprovalStatus   String          @default("PENDING") // "PENDING", "APPROVED", "REJECTED"
+  engineerApprovedBy       String?
+  engineerApprovedAt       DateTime?
+  engineerComment          String?
+  
+  // Preserve original AI extraction
+  originalAIExtraction     String?         // JSON: complete original AI output for audit
+  
   // Metadata and lifecycle
   metadata                 String?         // JSON: additional flexible data
   isDeleted                Boolean         @default(false)
@@ -229,6 +262,7 @@ model EngineeringAnalysisCandidate {
   updatedAt                DateTime        @updatedAt
 
   reviews                  EngineeringAnalysisReview[]
+  layoutInspectionReports  LayoutInspectionReportCharacteristic[]
   
   // Phase 3C: Characteristic Mapping
   characteristic           Characteristic?
@@ -237,6 +271,8 @@ model EngineeringAnalysisCandidate {
   @@index([analysisRunId, sourceType])
   @@index([analysisRunId, pageNumber, annotationX, annotationY])
   @@index([analysisRunId, isDeleted, createdAt])
+  @@index([engineerApprovalStatus])
+  @@index([evaluationStatus])
 }
 
 model EngineeringAnalysisReview {
@@ -563,4 +599,78 @@ model SksLirReport {
   @@index([sksWorkspaceId, status])
   @@index([planId])
   @@index([executionRunId])
+}
+
+// ============================================================================
+// LAYOUT INSPECTION REPORT (LIR) - Enhanced System
+// ============================================================================
+
+model LayoutInspectionReport {
+  id                      String   @id @default(uuid())
+  sksWorkspaceId          String
+  workspace               SksWorkspace @relation(fields: [sksWorkspaceId], references: [id], onDelete: Cascade)
+  analysisRunId           String?
+  analysisRun             EngineeringAnalysisRun? @relation(fields: [analysisRunId], references: [id], onDelete: SetNull)
+  
+  // Report identification
+  reportNumber            String   @unique // e.g., "LIR-2024-001"
+  inspectionDate          DateTime
+  
+  // Customer and part information
+  customerName            String?
+  partDescription         String?
+  partNumber              String?
+  lotBatchNumber          String?
+  
+  // Drawing information
+  sksDrawingNumber        String?
+  sksDrawingRevision      String?
+  customerDrawingRevision String?
+  
+  // People
+  inspectorId             String
+  inspector               User     @relation("LIRInspector", fields: [inspectorId], references: [id], onDelete: Restrict)
+  engineerId              String?
+  engineer                User?    @relation("LIREngineer", fields: [engineerId], references: [id], onDelete: SetNull)
+  
+  // Approval workflow
+  approvalStatus          String   @default("DRAFT") // "DRAFT", "SUBMITTED", "APPROVED", "REJECTED"
+  approvedAt              DateTime?
+  approvalComment         String?
+  
+  // Generated files
+  pdfFilePath             String?
+  excelFilePath           String?
+  
+  // Metadata
+  metadata                String?  // JSON: additional configuration, settings
+  
+  createdAt               DateTime @default(now())
+  updatedAt               DateTime @updatedAt
+  
+  // Relations
+  characteristics         LayoutInspectionReportCharacteristic[]
+  
+  @@index([sksWorkspaceId, inspectionDate])
+  @@index([approvalStatus])
+  @@index([inspectorId])
+  @@index([engineerId])
+}
+
+// Junction table: Links LIR to specific characteristics
+model LayoutInspectionReportCharacteristic {
+  id                      String                       @id @default(uuid())
+  reportId                String
+  report                  LayoutInspectionReport       @relation(fields: [reportId], references: [id], onDelete: Cascade)
+  candidateId             String
+  candidate               EngineeringAnalysisCandidate @relation(fields: [candidateId], references: [id], onDelete: Restrict)
+  
+  // Snapshot of characteristic data at report generation time
+  serialNumber            Int
+  includeInReport         Boolean  @default(true)
+  
+  createdAt               DateTime @default(now())
+  
+  @@unique([reportId, candidateId])
+  @@index([reportId, serialNumber])
 }

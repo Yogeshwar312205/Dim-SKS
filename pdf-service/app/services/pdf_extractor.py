@@ -11,6 +11,7 @@ from typing import Dict, Any, Optional, List
 from PIL import Image
 import io
 from dotenv import load_dotenv
+from app.utils.tolerance_parser import parse_tolerance
 
 load_dotenv()
 
@@ -209,6 +210,27 @@ async def call_gemini_vision_tile(tile_pil: Image.Image, tile_id: int) -> List[D
     5. Include chamfer angles (e.g., "~45°", "45° approx")
     6. For thread tables: ONLY extract if the thread spec appears as a callout on the drawing itself
     
+    TOLERANCE PARSING:
+    - For bilateral tolerances (±): e.g., "70.00 ±0.60" → nominal=70.00, upper=0.60, lower=-0.60
+    - For unilateral plus (+): e.g., "5.00 +0.30" → nominal=5.00, upper=0.30, lower=0.0
+    - For unilateral minus (-): e.g., "∅7.00 -0.36" → nominal=7.00, upper=0.0, lower=-0.36
+    - For limit tolerances (/): e.g., "10.00/9.78" → upper limit=10.00, lower limit=9.78
+    - For asymmetric tolerances: e.g., "50.0 +0.2/-0.1" → nominal=50.0, upper=0.2, lower=-0.1
+    
+    MEASURING INSTRUMENT RECOMMENDATION:
+    Based on dimension type and tolerance, suggest the most appropriate measuring tool:
+    - Vernier Caliper: For dimensions ±0.05mm to ±0.5mm, length 0-300mm (most common)
+    - Digital Micrometer: For tight tolerances ±0.01mm to ±0.05mm, length 0-100mm
+    - Height Gauge: For vertical height measurements from datum
+    - Depth Gauge: For depth measurements, holes, recesses
+    - Bore Gauge: For internal diameter measurements (holes)
+    - Pin Gauge: For precise hole diameter verification
+    - Thread Gauge: For thread specifications (M10×1.5, etc.)
+    - Radius Gauge: For radius measurements (R values)
+    - Angle Gauge: For angle measurements (degrees)
+    - CMM (Coordinate Measuring Machine): For complex geometric tolerances, tight tolerances <±0.01mm
+    - Tape Measure: For large dimensions >300mm with loose tolerances ±1mm
+    
     Return strictly JSON matching this schema:
     {
       "dimensions": [
@@ -218,6 +240,7 @@ async def call_gemini_vision_tile(tile_pil: Image.Image, tile_id: int) -> List[D
           "upperTolerance": 0.1,
           "lowerTolerance": -0.1,
           "unit": "mm",
+          "recommendedMeasuringTool": "Vernier Caliper",
           "bbox": [ymin, xmin, ymax, xmax]
         }
       ]
@@ -333,7 +356,7 @@ async def extract_scanned_dimensions_gemini(page: fitz.Page, force_grid: int = 0
     tasks = [call_gemini_vision_tile(t["image"], t["tileId"]) for t in tiles]
     all_dims = await asyncio.gather(*tasks)
     
-    # Map tile-local coordinates to global page coordinates
+    # Map tile-local coordinates to global page coordinates and parse tolerances
     raw_detections = []
     for tile, dims in zip(tiles, all_dims):
         x0_norm, y0_norm, x1_norm, y1_norm = tile["normBounds"]
@@ -346,6 +369,34 @@ async def extract_scanned_dimensions_gemini(page: fitz.Page, force_grid: int = 0
             global_x = round(max(0.01, min(0.99, x0_norm + (cx * (x1_norm - x0_norm)))), 4)
             global_y = round(max(0.01, min(0.99, y0_norm + (cy * (y1_norm - y0_norm)))), 4)
             
+            # Extract AI values
+            dimension_text = d.get("dimensionText", "")
+            nominal_value = d.get("nominalValue", 0.0)
+            upper_tolerance = d.get("upperTolerance", 0.0)
+            lower_tolerance = d.get("lowerTolerance", 0.0)
+            unit = d.get("unit", "mm")
+            recommended_mmr = d.get("recommendedMeasuringTool", None)  # AI-suggested measuring instrument
+            
+            # Parse tolerance to calculate specificationMin/Max
+            tolerance_result = parse_tolerance(
+                dimension_text, 
+                nominal_value, 
+                upper_tolerance, 
+                lower_tolerance, 
+                unit
+            )
+            
+            # Store original AI extraction for audit trail
+            original_ai = {
+                "dimensionText": dimension_text,
+                "nominalValue": nominal_value,
+                "upperTolerance": upper_tolerance,
+                "lowerTolerance": lower_tolerance,
+                "unit": unit,
+                "recommendedMeasuringTool": recommended_mmr,
+                "bbox": bbox
+            }
+            
             raw_detections.append({
                 "normX": global_x,
                 "normY": global_y,
@@ -355,15 +406,22 @@ async def extract_scanned_dimensions_gemini(page: fitz.Page, force_grid: int = 0
                     "x1": round(x0_norm + (xmax * (x1_norm - x0_norm)), 4),
                     "y1": round(y0_norm + (ymax * (y1_norm - y0_norm)), 4)
                 },
-                "rawText": d.get("dimensionText", ""),
-                "dimensionText": d.get("dimensionText", ""),
-                "nominalValue": d.get("nominalValue", 0.0),
-                "upperTolerance": d.get("upperTolerance", 0.0),
-                "lowerTolerance": d.get("lowerTolerance", 0.0),
-                "unit": d.get("unit", "mm"),
+                "rawText": dimension_text,
+                "dimensionText": dimension_text,
+                "nominalValue": tolerance_result.get("nominalValue", nominal_value),
+                "upperTolerance": upper_tolerance,
+                "lowerTolerance": lower_tolerance,
+                "unit": unit,
                 "prefix": "",
                 "isAiExtracted": True,
-                "extractionMode": "GEMINI_VISION_AI"
+                "extractionMode": "GEMINI_VISION_AI",
+                # NEW LIR fields
+                "specificationMin": tolerance_result.get("specificationMin"),
+                "specificationMax": tolerance_result.get("specificationMax"),
+                "toleranceType": tolerance_result.get("toleranceType"),
+                "recommendedMeasuringTool": recommended_mmr,  # AI-suggested measuring instrument
+                "originalAIExtraction": json.dumps(original_ai),
+                "toleranceParseNotes": tolerance_result.get("parseNotes", "")
             })
     
     # Deduplicate overlapping detections within 3% distance threshold
